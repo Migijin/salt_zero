@@ -37,7 +37,6 @@ import salt.utils.event
 import salt.utils.files
 import salt.utils.platform
 import salt.utils.rsax931
-import salt.utils.sdb
 import salt.utils.stringutils
 import salt.utils.user
 import salt.utils.verify
@@ -733,7 +732,7 @@ class MasterKeys(dict):
     def _setup_keys(self):
         # it's important to init this even if cluster_id is enabled so that on
         # initial start the master's non cluster key is generated
-        key_pass = salt.utils.sdb.sdb_get(self.opts["key_pass"], self.opts)
+        key_pass = self.opts["key_pass"]
 
         if self.cache.contains("master_keys", f"{self.master_id}.pem"):
             self.master_key = self.key = self.find_or_create_keys(
@@ -766,7 +765,7 @@ class MasterKeys(dict):
 
         if self.opts["cluster_id"]:
             self.check_master_shared_pub()
-            key_pass = salt.utils.sdb.sdb_get(self.opts["cluster_key_pass"], self.opts)
+            key_pass = self.opts["cluster_key_pass"]
             self.cluster_key = self.key = self.find_or_create_keys(
                 name="cluster",
                 passphrase=key_pass,
@@ -807,9 +806,7 @@ class MasterKeys(dict):
             # create a new signing key-pair to sign the masters
             # auth-replies when a minion tries to connect
             else:
-                key_pass = salt.utils.sdb.sdb_get(
-                    self.opts["signing_key_pass"], self.opts
-                )
+                key_pass = self.opts["signing_key_pass"]
                 self.sign_key = self.find_or_create_keys(
                     name=self.opts["master_sign_key_name"], passphrase=key_pass
                 )

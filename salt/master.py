@@ -33,7 +33,6 @@ import salt.cluster.healthchecks
 import salt.crypt
 import salt.daemons.masterapi
 import salt.defaults.exitcodes
-import salt.engines
 import salt.exceptions
 import salt.key
 import salt.minion
@@ -55,14 +54,12 @@ import salt.utils.gzip_util
 import salt.utils.jid
 import salt.utils.job
 import salt.utils.master
-import salt.utils.metrics
 import salt.utils.minions
 import salt.utils.platform
 import salt.utils.process
 import salt.utils.resource_registry
 import salt.utils.schedule
 import salt.utils.stringutils
-import salt.utils.tracing
 import salt.utils.user
 import salt.utils.verify
 import salt.utils.zeromq
@@ -118,7 +115,6 @@ class _ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
 # spawned so all children inherit the same shared memory via fork.  Read
 # by the parent's observable callback and incremented/decremented by
 # every ``MWorker._handle_payload`` invocation.
-_WORKERS_INFLIGHT = None
 
 # Per-worker in-process counters for the ``master_mworker_max_inflight``
 # semaphore.  These are read from the same event loop that mutates them
@@ -130,73 +126,6 @@ _WORKERS_INFLIGHT = None
 # observability piggybacks on the existing observable-gauge callbacks
 # registered per-worker in ``MWorker.__bind``.
 _MW_INFLIGHT = {"waiters": 0, "wait_ms_total": 0}
-
-
-def _register_master_observables(opts, workers_inflight):
-    """
-    Register the master-side observable gauges with the metrics module.
-
-    Called once from the master parent process during :meth:`Master.start`.
-    Workers must not call this — they'd register duplicate callbacks and
-    over-report.
-    """
-    if not salt.utils.metrics.is_enabled():
-        return
-    # opentelemetry.metrics.Observation is only available when otel is
-    # importable; we already gated on is_enabled() above.
-    from opentelemetry.metrics import Observation
-
-    try:
-        import psutil
-    except ImportError:  # pragma: no cover
-        psutil = None  # type: ignore[assignment]
-
-    def _connected_minions_cb(_options):
-        try:
-            ck = salt.utils.minions.CkMinions.factory(opts)
-            return (Observation(len(ck.connected_ids())),)
-        except Exception as exc:  # pylint: disable=broad-except
-            log.debug("connected_minions observable failed: %s", exc)
-            return ()
-
-    def _queue_depth_cb(_options):
-        try:
-            with workers_inflight.get_lock():
-                value = int(workers_inflight.value)
-            return (Observation(value, {"pool": "default"}),)
-        except Exception as exc:  # pylint: disable=broad-except
-            log.debug("workers.queue.depth observable failed: %s", exc)
-            return ()
-
-    def _open_fds_cb(_options):
-        if psutil is None:
-            return ()
-        try:
-            return (Observation(psutil.Process().num_fds()),)
-        except (NotImplementedError, AttributeError):
-            # ``num_fds`` is Linux/BSD only.  Windows raises
-            # NotImplementedError; older psutil lacks the method.
-            return ()
-        except Exception as exc:  # pylint: disable=broad-except
-            log.debug("open_fds observable failed: %s", exc)
-            return ()
-
-    salt.utils.metrics.observable_gauge(
-        "salt.master.connected_minions.count",
-        _connected_minions_cb,
-        description="Number of minions the master currently considers connected.",
-    )
-    salt.utils.metrics.observable_gauge(
-        "salt.master.workers.queue.depth",
-        _queue_depth_cb,
-        description="MWorker payloads in flight (incremented on _handle_payload entry).",
-    )
-    salt.utils.metrics.observable_gauge(
-        "salt.process.open_fds",
-        _open_fds_cb,
-        description="Open file descriptor count for the current process.",
-        unit="{fd}",
-    )
 
 
 class SMaster:
@@ -903,20 +832,6 @@ class Master(SMaster):
         # again in ``MWorker.run`` but skip the observables.
         # Give the parent a stable name for ``service.instance.id``; each
         # MWorker names itself after its process in ``MWorker.run``.
-        salt.utils.metrics.configure(
-            {
-                **self.opts,
-                "__role": "master",
-                "__metrics_instance": {"id": "Master"},
-            }
-        )
-        # Cross-process counter for "MWorker payloads in flight".  Created
-        # here so all forked workers inherit the same shared memory.  Stashed
-        # at module level so ``MWorker._handle_payload`` can read it without
-        # a constructor change.
-        global _WORKERS_INFLIGHT  # pylint: disable=global-statement
-        _WORKERS_INFLIGHT = multiprocessing.Value("i", 0)
-        _register_master_observables(self.opts, _WORKERS_INFLIGHT)
 
         # Reset signals to default ones before adding processes to the process
         # manager. We don't want the processes being started to inherit those
@@ -951,7 +866,6 @@ class Master(SMaster):
                     )
                 pub_channels.append(chan)
 
-            salt.engines.start_engines(self.opts, self.process_manager)
 
             # must be after channels
             log.info("Creating master maintenance process")
@@ -1588,66 +1502,53 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         (with-cap) paths funnel through here so every request pays the
         exact same in-flight counter bookkeeping.
         """
-        # Bracket the entire handler with the shared "workers in flight"
-        # counter so the master's observable gauge can report queue depth.
-        # The flag survives across forks via the parent-created
-        # multiprocessing.Value.
-        _inflight = _WORKERS_INFLIGHT
-        if _inflight is not None:
-            with _inflight.get_lock():
-                _inflight.value += 1
-        try:
-            if payload.get("cmd") == "_auth":
-                if self.opts["master_stats"]:
-                    self.stats["_auth"]["runs"] += 1
-                    self._post_stats(payload["_start"], "_auth")
-                return
-            # Wait for module initialization to complete before handling non-auth
-            # requests. Auth requests are handled at the channel level before
-            # reaching this handler, so they don't need modules to be loaded.
-            if not self._modules_loaded.is_set():
-                await self._async_modules_ready.wait()
-            if not hasattr(self, "clear_funcs") or not hasattr(self, "aes_funcs"):
-                log.error(
-                    "%s received request but module initialization failed",
-                    self.name,
-                )
-                return {}, {"fun": "send_clear"}
-            key = payload["enc"]
-            load = payload["load"]
-            if key == "clear":
-                ret = await self._handle_clear(load)
-            elif self._is_client_bridge(load):
-                # Bridge: an AES-encrypted payload whose inner ``cmd`` is a
-                # ClearFuncs method AND whose authenticated sender id is a
-                # known client gets routed to ClearFuncs with the decrypted
-                # load intact.  The AES session proves PKI identity (the
-                # client went through the standard sign-in handshake using
-                # its ``client.pem``); routing to ClearFuncs lets eauth
-                # credentials inside the inner load drive publish/runner/
-                # wheel/token authorization the same way the master-local
-                # path does.  Without this bridge, remote clients would
-                # have to send credentials in plaintext over the clear
-                # channel just to reach the publish endpoint.
-                #
-                # ClearFuncs returns ``{"fun": "send_clear"}`` because its
-                # usual caller (salt-api, local salt CLI) talks on the
-                # clear channel.  Here the caller is on the AES channel,
-                # so flip the send mode to ``"send"`` -- the ReqServer
-                # will AES-encrypt the response under the sender's
-                # sign-in session key, preserving confidentiality on the
-                # return trip as well.
-                reply, req_opts = await self._handle_clear(load)
-                req_opts = dict(req_opts)
-                req_opts["fun"] = "send"
-                ret = (reply, req_opts)
-            else:
-                ret = await self._handle_aes(load)
-            return ret
-        finally:
-            if _inflight is not None:
-                with _inflight.get_lock():
-                    _inflight.value -= 1
+        if payload.get("cmd") == "_auth":
+            if self.opts["master_stats"]:
+                self.stats["_auth"]["runs"] += 1
+                self._post_stats(payload["_start"], "_auth")
+            return
+        # Wait for module initialization to complete before handling non-auth
+        # requests. Auth requests are handled at the channel level before
+        # reaching this handler, so they don't need modules to be loaded.
+        if not self._modules_loaded.is_set():
+            await self._async_modules_ready.wait()
+        if not hasattr(self, "clear_funcs") or not hasattr(self, "aes_funcs"):
+            log.error(
+                "%s received request but module initialization failed",
+                self.name,
+            )
+            return {}, {"fun": "send_clear"}
+        key = payload["enc"]
+        load = payload["load"]
+        if key == "clear":
+            ret = await self._handle_clear(load)
+        elif self._is_client_bridge(load):
+            # Bridge: an AES-encrypted payload whose inner ``cmd`` is a
+            # ClearFuncs method AND whose authenticated sender id is a
+            # known client gets routed to ClearFuncs with the decrypted
+            # load intact.  The AES session proves PKI identity (the
+            # client went through the standard sign-in handshake using
+            # its ``client.pem``); routing to ClearFuncs lets eauth
+            # credentials inside the inner load drive publish/runner/
+            # wheel/token authorization the same way the master-local
+            # path does.  Without this bridge, remote clients would
+            # have to send credentials in plaintext over the clear
+            # channel just to reach the publish endpoint.
+            #
+            # ClearFuncs returns ``{"fun": "send_clear"}`` because its
+            # usual caller (salt-api, local salt CLI) talks on the
+            # clear channel.  Here the caller is on the AES channel,
+            # so flip the send mode to ``"send"`` -- the ReqServer
+            # will AES-encrypt the response under the sender's
+            # sign-in session key, preserving confidentiality on the
+            # return trip as well.
+            reply, req_opts = await self._handle_clear(load)
+            req_opts = dict(req_opts)
+            req_opts["fun"] = "send"
+            ret = (reply, req_opts)
+        else:
+            ret = await self._handle_aes(load)
+        return ret
 
     def _post_stats(self, start, cmd):
         """
@@ -1746,29 +1647,11 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         if self.opts["master_stats"]:
             start = time.time()
             self.stats[cmd]["runs"] += 1
-        # OTel parity with master_stats: count + time every dispatched
-        # command, regardless of whether master_stats is enabled.  ``cmd``
-        # is a bounded set (the methods exposed by ``ClearFuncs``).
-        _metric_start = time.perf_counter()
-        salt.utils.metrics.counter(
-            "salt.master.requests.handled",
-            description="Requests handled by the master worker dispatcher.",
-        ).add(1, attributes={"cmd": cmd})
-        try:
-            if cmd in self.clear_funcs.async_methods:
-                reply = await method(load)
-                ret = reply, {"fun": "send_clear"}
-            else:
-                ret = method(load), {"fun": "send_clear"}
-        finally:
-            salt.utils.metrics.histogram(
-                "salt.master.requests.duration",
-                description="Per-command dispatcher latency on the master worker.",
-                unit="ms",
-            ).record(
-                (time.perf_counter() - _metric_start) * 1000.0,
-                attributes={"cmd": cmd},
-            )
+        if cmd in self.clear_funcs.async_methods:
+            reply = await method(load)
+            ret = reply, {"fun": "send_clear"}
+        else:
+            ret = method(load), {"fun": "send_clear"}
         if self.opts["master_stats"]:
             self._post_stats(start, cmd)
         return ret
@@ -1792,31 +1675,15 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         if self.opts["master_stats"]:
             start = time.time()
             self.stats[cmd]["runs"] += 1
-        # OTel parity with master_stats — see ``_handle_clear`` above.
-        _metric_start = time.perf_counter()
-        salt.utils.metrics.counter(
-            "salt.master.requests.handled",
-            description="Requests handled by the master worker dispatcher.",
-        ).add(1, attributes={"cmd": cmd})
-        try:
-            with salt.utils.ctx.request_context({"data": data, "opts": self.opts}):
-                # ``run_func`` returns either a (ret, opts) tuple for sync
-                # methods or a coroutine for methods listed in
-                # ``AESFuncs.async_methods``; keep the context manager active
-                # while awaiting so handlers see the same request context as
-                # the sync path.
-                ret = self.aes_funcs.run_func(data["cmd"], data)
-                if asyncio.iscoroutine(ret):
-                    ret = await ret
-        finally:
-            salt.utils.metrics.histogram(
-                "salt.master.requests.duration",
-                description="Per-command dispatcher latency on the master worker.",
-                unit="ms",
-            ).record(
-                (time.perf_counter() - _metric_start) * 1000.0,
-                attributes={"cmd": cmd},
-            )
+        with salt.utils.ctx.request_context({"data": data, "opts": self.opts}):
+            # ``run_func`` returns either a (ret, opts) tuple for sync
+            # methods or a coroutine for methods listed in
+            # ``AESFuncs.async_methods``; keep the context manager active
+            # while awaiting so handlers see the same request context as
+            # the sync path.
+            ret = self.aes_funcs.run_func(data["cmd"], data)
+            if asyncio.iscoroutine(ret):
+                ret = await ret
         if self.opts["master_stats"]:
             self._post_stats(start, cmd)
         return ret
@@ -1825,14 +1692,6 @@ class MWorker(salt.utils.process.SignalHandlingProcess):
         """
         Start a Master Worker
         """
-        salt.utils.tracing.configure(self.opts)
-        salt.utils.metrics.configure(
-            {
-                **self.opts,
-                "__role": "master",
-                "__metrics_instance": {"id": self.name},
-            }
-        )
         # if we inherit req_server level without our own, reset it
         if not salt.utils.platform.is_windows():
             enforce_mworker_niceness = True
@@ -2729,20 +2588,6 @@ class AESFuncs(TransportMethods):
 
         :param dict load: The minion payload
         """
-        salt.utils.metrics.counter(
-            "salt.jobs.completed",
-            description="Returns received from minions.",
-        ).add(
-            1,
-            attributes={
-                "fun": load.get("fun", "") if isinstance(load, dict) else "",
-                "success": (
-                    str(bool(load.get("success", True))).lower()
-                    if isinstance(load, dict)
-                    else "true"
-                ),
-            },
-        )
         if self.opts["require_minion_sign_messages"] and "sig" not in load:
             log.critical(
                 "_return: Master is requiring minions to sign their "
@@ -3321,20 +3166,6 @@ class AESFuncs(TransportMethods):
 
     def _sync_return(self, load):
         """Sync-shim body of ``_return`` (pre-PR verbatim)."""
-        salt.utils.metrics.counter(
-            "salt.jobs.completed",
-            description="Returns received from minions.",
-        ).add(
-            1,
-            attributes={
-                "fun": load.get("fun", "") if isinstance(load, dict) else "",
-                "success": (
-                    str(bool(load.get("success", True))).lower()
-                    if isinstance(load, dict)
-                    else "true"
-                ),
-            },
-        )
         if self.opts["require_minion_sign_messages"] and "sig" not in load:
             log.critical(
                 "_return: Master is requiring minions to sign their "
@@ -3606,50 +3437,10 @@ class AuthFuncs(TransportMethods):
             return {"enc": "clear", "load": {"ret": "bad sig algo"}}
 
     async def _auth(self, load, sign_messages=False, version=0):
-        """
-        Authenticate the client.  Wraps :meth:`_auth_impl` to record one
-        ``salt.auth.attempts`` increment per call, labelling the result
-        from the wrapped return value.
-        """
-        result = "error"
-        try:
-            # LTS default: sync auth path preserved; async is opt-in via
-            # ``master_async_mworker``. Callers already ``await`` this
-            # coroutine so returning the sync result inside an ``async
-            # def`` frame is transparent to them.
-            if not self.opts.get("master_async_mworker", False):
-                ret = self._auth_impl_sync(
-                    load, sign_messages=sign_messages, version=version
-                )
-            else:
-                ret = await self._auth_impl(
-                    load, sign_messages=sign_messages, version=version
-                )
-            # ``ret`` may be ``{"enc": "clear", "load": {"ret": ...}}`` or a
-            # ``_clear_signed``-wrapped variant of the same shape.  Salt
-            # encodes outcomes in the inner ``ret`` value: True / a dict =
-            # success, False = key rejected, "full" = max_minions hit,
-            # "denied" / "rejected" = explicit reject.
-            try:
-                inner = ret.get("load", {}) if isinstance(ret, dict) else {}
-                if isinstance(inner, dict):
-                    r = inner.get("ret")
-                    if r is True or isinstance(r, dict):
-                        result = "success"
-                    elif r == "full":
-                        result = "max_minions"
-                    elif r in (False, "denied", "rejected"):
-                        result = "rejected"
-                    elif isinstance(r, str):
-                        result = r
-            except Exception:  # pylint: disable=broad-except
-                pass
-            return ret
-        finally:
-            salt.utils.metrics.counter(
-                "salt.auth.attempts",
-                description="Minion authentication attempts.",
-            ).add(1, attributes={"result": result})
+        if not self.opts.get("master_async_mworker", False):
+            return self._auth_impl_sync(load, sign_messages=sign_messages, version=version)
+        return await self._auth_impl(load, sign_messages=sign_messages, version=version)
+
 
     async def _auth_impl(self, load, sign_messages=False, version=0):
         """

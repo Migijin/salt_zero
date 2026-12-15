@@ -48,29 +48,23 @@ LIBCLOUD_FUNCS_NOT_SUPPORTED = (
 
 SALT_INTERNAL_LOADERS_PATHS = (
     str(SALT_BASE_PATH / "auth"),
-    str(SALT_BASE_PATH / "beacons"),
     str(SALT_BASE_PATH / "cache"),
     str(SALT_BASE_PATH / "client" / "ssh" / "wrapper"),
     str(SALT_BASE_PATH / "cloud" / "clouds"),
-    str(SALT_BASE_PATH / "engines"),
     str(SALT_BASE_PATH / "executors"),
     str(SALT_BASE_PATH / "fileserver"),
     str(SALT_BASE_PATH / "grains"),
     str(SALT_BASE_PATH / "log_handlers"),
     str(SALT_BASE_PATH / "matchers"),
-    str(SALT_BASE_PATH / "metaproxy"),
     str(SALT_BASE_PATH / "modules"),
     str(SALT_BASE_PATH / "netapi"),
     str(SALT_BASE_PATH / "output"),
     str(SALT_BASE_PATH / "pillar"),
-    str(SALT_BASE_PATH / "proxy"),
     str(SALT_BASE_PATH / "resources"),
-    str(SALT_BASE_PATH / "queues"),
     str(SALT_BASE_PATH / "renderers"),
     str(SALT_BASE_PATH / "returners"),
     str(SALT_BASE_PATH / "roster"),
     str(SALT_BASE_PATH / "runners"),
-    str(SALT_BASE_PATH / "sdb"),
     str(SALT_BASE_PATH / "serializers"),
     str(SALT_BASE_PATH / "spm" / "pkgdb"),
     str(SALT_BASE_PATH / "spm" / "pkgfiles"),
@@ -658,81 +652,6 @@ def matchers(opts, loaded_base_name=None, context=None, pillar=None):
     )
 
 
-def engines(opts, functions, runners, utils, proxy=None, loaded_base_name=None):
-    """
-    Return the engines plugins
-
-    :param dict opts: The Salt options dictionary
-    :param LazyLoader functions: A LazyLoader instance returned from ``minion_mods``.
-    :param LazyLoader runners: A LazyLoader instance returned from ``runner``.
-    :param LazyLoader utils: A LazyLoader instance returned from ``utils``.
-    :param LazyLoader proxy: An optional LazyLoader instance returned from ``proxy``.
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-
-    Engines are internal Salt machinery (operator-configured, not
-    user-dispatched over the wire), so they receive the unfiltered inner
-    loader (``functions._dunder_salt`` when present) as ``__salt__``.
-    This lets shipped engines such as ``salt.engines.slack`` /
-    ``salt.engines.webhook`` compose with ``event.send`` / ``pillar.get``
-    even when the operator's ``whitelist_modules`` scopes the wire-facing
-    outer loader down.  Falls back to ``functions`` for salt-ssh
-    ``FunctionWrapper`` and plain-dict test fixtures.
-    """
-    pack = {
-        "__salt__": getattr(functions, "_dunder_salt", None) or functions,
-        "__runners__": runners,
-        "__proxy__": proxy,
-        "__utils__": utils,
-    }
-    return LazyLoader(
-        _module_dirs(opts, "engines"),
-        opts,
-        tag="engines",
-        pack=pack,
-        extra_module_dirs=utils.module_dirs if utils else None,
-        loaded_base_name=loaded_base_name,
-    )
-
-
-def proxy(
-    opts,
-    functions=None,
-    returners=None,
-    whitelist=None,
-    utils=None,
-    context=None,
-    pack_self="__proxy__",
-    loaded_base_name=None,
-):
-    """
-    Returns the proxy module for this salt-proxy-minion
-
-    :param dict opts: The Salt options dictionary
-    :param LazyLoader functions: A LazyLoader instance returned from ``minion_mods``.
-    :param LazyLoader returners: A LazyLoader instance returned from ``returners``.
-    :param LazyLoader utils: A LazyLoader instance returned from ``utils``.
-    :param dict context: A Salt context that should be made present inside
-                            generated modules in __context__
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-    """
-    return LazyLoader(
-        _module_dirs(opts, "proxy"),
-        opts,
-        tag="proxy",
-        pack={
-            "__salt__": functions,
-            "__ret__": returners,
-            "__utils__": utils,
-            "__context__": context,
-        },
-        extra_module_dirs=utils.module_dirs if utils else None,
-        pack_self=pack_self,
-        loaded_base_name=loaded_base_name,
-    )
-
-
 def resource(
     opts,
     functions=None,
@@ -1205,39 +1124,6 @@ def states(
     )
 
 
-def beacons(opts, functions, context=None, proxy=None, loaded_base_name=None):
-    """
-    Load the beacon modules
-
-    :param dict opts: The Salt options dictionary
-    :param LazyLoader functions: A LazyLoader instance returned from ``minion_mods``.
-    :param dict context: A Salt context that should be made present inside
-                            generated modules in __context__
-    :param LazyLoader proxy: An optional LazyLoader instance returned from ``proxy``.
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-
-    Beacons are internal Salt minion machinery (operator-configured, not
-    user-dispatched over the wire), so they receive the unfiltered inner
-    loader (``functions._dunder_salt`` when present) as ``__salt__``.
-    Shipped beacons such as ``salt.beacons.status`` (which invokes
-    ``__salt__[f"status.{func}"]``) or ``salt.beacons.sh`` (``status.procs()``)
-    then compose with their helper execution modules regardless of the
-    operator's ``whitelist_modules`` setting.  Falls back to
-    ``functions`` for salt-ssh ``FunctionWrapper`` and plain-dict test
-    fixtures.
-    """
-    salt_pack = getattr(functions, "_dunder_salt", None) or functions
-    return LazyLoader(
-        _module_dirs(opts, "beacons"),
-        opts,
-        tag="beacons",
-        pack={"__context__": context, "__salt__": salt_pack, "__proxy__": proxy or {}},
-        virtual_funcs=[],
-        loaded_base_name=loaded_base_name,
-    )
-
-
 def log_handlers(opts, loaded_base_name=None):
     """
     Returns the custom logging handler modules
@@ -1689,51 +1575,6 @@ def runner(opts, utils=None, context=None, whitelist=None, loaded_base_name=None
         extra_module_dirs=utils.module_dirs if utils else None,
         # TODO: change from __salt__ to something else, we overload __salt__ too much
         pack_self="__salt__",
-        loaded_base_name=loaded_base_name,
-    )
-
-
-def queues(opts, loaded_base_name=None):
-    """
-    Directly call a function inside a loader directory
-
-    :param dict opts: The Salt options dictionary
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-    """
-    return LazyLoader(
-        _module_dirs(opts, "queues", "queue", ext_type_dirs="queue_dirs"),
-        opts,
-        tag="queues",
-        loaded_base_name=loaded_base_name,
-    )
-
-
-def sdb(opts, functions=None, whitelist=None, utils=None, loaded_base_name=None):
-    """
-    Make a very small database call
-
-    :param dict opts: The Salt options dictionary
-    :param LazyLoader functions: A LazyLoader instance returned from ``minion_mods``.
-    :param list whitelist: A list of modules which should be whitelisted.
-    :param LazyLoader utils: A LazyLoader instance returned from ``utils``.
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-    """
-    if utils is None:
-        utils = {}
-
-    return LazyLoader(
-        _module_dirs(opts, "sdb"),
-        opts,
-        tag="sdb",
-        pack={
-            "__sdb__": functions,
-            "__utils__": utils,
-            "__salt__": minion_mods(opts, utils=utils),
-        },
-        whitelist=whitelist,
-        extra_module_dirs=utils.module_dirs if utils else None,
         loaded_base_name=loaded_base_name,
     )
 

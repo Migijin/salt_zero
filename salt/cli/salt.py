@@ -8,7 +8,6 @@ sys.modules["pkg_resources"] = None
 import salt.defaults.exitcodes
 import salt.utils.parsers
 import salt.utils.stringutils
-import salt.utils.tracing
 from salt.exceptions import (
     AuthenticationError,
     AuthorizationError,
@@ -30,30 +29,7 @@ class SaltCMD(salt.utils.parsers.SaltCMDOptionParser):
         """
         Execute the salt command line
         """
-        import salt.client  # noqa: F401
-
         self.parse_args()
-        salt.utils.tracing.configure({**self.config, "__role": "cli"})
-        span_name = (
-            f"salt.cli.{self.config.get('fun', '')}"
-            if self.config.get("fun")
-            else "salt.cli"
-        )
-        # shutdown() must run *after* the span's __exit__ so span.end()
-        # happens before provider.shutdown() tears down BatchSpanProcessor.
-        try:
-            with salt.utils.tracing.start_span(
-                span_name,
-                attributes={
-                    "salt.cli.tgt": str(self.config.get("tgt", "")),
-                    "salt.cli.fun": self.config.get("fun", ""),
-                },
-            ):
-                self._run()
-        finally:
-            salt.utils.tracing.shutdown()
-
-    def _run(self):
         import salt.client
 
         try:

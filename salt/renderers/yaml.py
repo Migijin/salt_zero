@@ -14,7 +14,6 @@ from yaml.scanner import ScannerError
 
 import salt.utils.url
 import salt.utils.yamlloader as yamlloader_new
-import salt.utils.yamlloader_old as yamlloader_old
 from salt.exceptions import SaltRenderError
 
 log = logging.getLogger(__name__)
@@ -30,10 +29,7 @@ def get_yaml_loader(argline):
     """
 
     def yaml_loader(*args):
-        if __opts__.get("use_yamlloader_old"):
-            yamlloader = yamlloader_old
-        else:
-            yamlloader = yamlloader_new
+        yamlloader = yamlloader_new
         return yamlloader.SaltYamlSafeLoader(*args, dictclass=OrderedDict)
 
     return yaml_loader
@@ -46,15 +42,7 @@ def render(yaml_data, saltenv="base", sls="", argline="", **kws):
 
     :rtype: A Python data structure
     """
-    if __opts__.get("use_yamlloader_old"):
-        log.warning(
-            "Using the old YAML Loader for rendering, "
-            "consider disabling this and using the tojson"
-            " filter."
-        )
-        yamlloader = yamlloader_old
-    else:
-        yamlloader = yamlloader_new
+    yamlloader = yamlloader_new
     if not isinstance(yaml_data, str):
         yaml_data = yaml_data.read()
     with warnings.catch_warnings(record=True) as warn_list:

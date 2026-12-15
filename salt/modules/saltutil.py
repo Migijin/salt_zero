@@ -208,79 +208,6 @@ def update(version=None):
     return ret
 
 
-def sync_beacons(
-    saltenv=None, refresh=True, extmod_whitelist=None, extmod_blacklist=None
-):
-    """
-    .. versionadded:: 2015.5.1
-
-    Sync beacons from ``salt://_beacons`` to the minion
-
-    saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for beacons to sync. If no top files are
-        found, then the ``base`` environment will be synced.
-
-    refresh : True
-        If ``True``, refresh the available beacons on the minion. This refresh
-        will be performed even if no new beacons are synced. Set to ``False``
-        to prevent this refresh.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' saltutil.sync_beacons
-        salt '*' saltutil.sync_beacons saltenv=dev
-        salt '*' saltutil.sync_beacons saltenv=base,dev
-    """
-    ret = _sync("beacons", saltenv, extmod_whitelist, extmod_blacklist)
-    if refresh:
-        refresh_beacons()
-    return ret
-
-
-def sync_sdb(saltenv=None, extmod_whitelist=None, extmod_blacklist=None):
-    """
-    .. versionadded:: 2015.5.8,2015.8.3
-
-    Sync sdb modules from ``salt://_sdb`` to the minion
-
-    saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for sdb modules to sync. If no top files
-        are found, then the ``base`` environment will be synced.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' saltutil.sync_sdb
-        salt '*' saltutil.sync_sdb saltenv=dev
-        salt '*' saltutil.sync_sdb saltenv=base,dev
-    """
-    ret = _sync("sdb", saltenv, extmod_whitelist, extmod_blacklist)
-    return ret
-
-
 def sync_modules(
     saltenv=None, refresh=True, extmod_whitelist=None, extmod_blacklist=None
 ):
@@ -652,46 +579,6 @@ def sync_matchers(
         salt '*' saltutil.sync_matchers saltenv=base,dev
     """
     ret = _sync("matchers", saltenv, extmod_whitelist, extmod_blacklist)
-    if refresh:
-        refresh_modules()
-    return ret
-
-
-def sync_engines(
-    saltenv=None, refresh=False, extmod_whitelist=None, extmod_blacklist=None
-):
-    """
-    .. versionadded:: 2016.3.0
-
-    Sync engine modules from ``salt://_engines`` to the minion
-
-    saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for engines to sync. If no top files are
-        found, then the ``base`` environment will be synced.
-
-    refresh : True
-        If ``True``, refresh the available execution modules on the minion.
-        This refresh will be performed even if no new engine modules are synced.
-        Set to ``False`` to prevent this refresh.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Examples:
-
-    .. code-block:: bash
-
-        salt '*' saltutil.sync_engines
-        salt '*' saltutil.sync_engines saltenv=base,dev
-    """
-    ret = _sync("engines", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
         refresh_modules()
     return ret
@@ -1098,10 +985,8 @@ def sync_all(
     if __opts__["file_client"] == "local":
         # Sync tops first since this might influence the other syncs
         ret["tops"] = sync_tops(saltenv, refresh, extmod_whitelist, extmod_blacklist)
-    ret["beacons"] = sync_beacons(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["modules"] = sync_modules(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["states"] = sync_states(saltenv, False, extmod_whitelist, extmod_blacklist)
-    ret["sdb"] = sync_sdb(saltenv, extmod_whitelist, extmod_blacklist)
     ret["grains"] = sync_grains(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["renderers"] = sync_renderers(
         saltenv, False, extmod_whitelist, extmod_blacklist
@@ -1117,7 +1002,6 @@ def sync_all(
     ret["executors"] = sync_executors(
         saltenv, False, extmod_whitelist, extmod_blacklist
     )
-    ret["engines"] = sync_engines(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["serializers"] = sync_serializers(
         saltenv, False, extmod_whitelist, extmod_blacklist
     )
@@ -1130,24 +1014,6 @@ def sync_all(
     if refresh:
         # we don't need to call refresh_modules here because it's done by refresh_pillar
         refresh_pillar(clean_cache=clean_pillar_cache)
-    return ret
-
-
-def refresh_beacons():
-    """
-    Signal the minion to refresh the beacons.
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' saltutil.refresh_beacons
-    """
-    try:
-        ret = __salt__["event.fire"]({}, "beacons_refresh")
-    except KeyError:
-        log.error("Event module not available. Module refresh failed.")
-        ret = False  # Effectively a no-op, since we can't really return without an event system
     return ret
 
 

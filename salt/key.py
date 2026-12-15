@@ -20,7 +20,6 @@ import salt.utils.data
 import salt.utils.event
 import salt.utils.files
 import salt.utils.kinds
-import salt.utils.sdb
 import salt.utils.stringutils
 import salt.utils.user
 from salt.utils.decorators import cached_property
@@ -497,9 +496,7 @@ class Key:
             emsg = f"Invalid application kind = '{self._kind}'."
             log.error(emsg)
             raise ValueError(emsg)
-        self.passphrase = salt.utils.sdb.sdb_get(
-            self.opts.get("signing_key_pass"), self.opts
-        )
+        self.passphrase = self.opts.get("signing_key_pass")
         self.io_loop = io_loop
 
     @cached_property

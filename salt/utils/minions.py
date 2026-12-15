@@ -14,7 +14,6 @@ import salt.payload
 import salt.transport
 import salt.utils.args
 import salt.utils.data
-import salt.utils.metrics
 import salt.utils.network
 import salt.utils.resource_registry
 import salt.utils.resources

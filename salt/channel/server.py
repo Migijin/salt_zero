@@ -31,11 +31,9 @@ import salt.transport.frame
 import salt.transport.tcp
 import salt.utils.channel
 import salt.utils.event
-import salt.utils.metrics
 import salt.utils.minions
 import salt.utils.platform
 import salt.utils.stringutils
-import salt.utils.tracing
 from salt.exceptions import SaltDeserializationError
 from salt.utils.cache import CacheCli
 
@@ -507,53 +505,7 @@ class ReqServerChannel:
             # Take the payload_handler function that was registered when we created the channel
             # and call it, returning control to the caller until it completes
 
-            load = payload.get("load") if isinstance(payload, dict) else None
-            trace_ctx = (
-                salt.utils.tracing.extract(load) if isinstance(load, dict) else None
-            )
-            cmd = load.get("cmd") if isinstance(load, dict) else None
-            span_name = f"salt.req.recv.{cmd}" if cmd else "salt.req.recv"
-            span_attrs = {
-                "salt.req.cmd": cmd or "",
-                "salt.req.minion_id": (
-                    payload.get("id", "") if isinstance(payload, dict) else ""
-                ),
-            }
-            if isinstance(load, dict):
-                # Return-leg correlation: a ``_return`` carries the
-                # originating ``jid`` and the function name, but no
-                # ``id`` on the outer envelope -- surface both as
-                # span attributes so a return span is joinable to
-                # the originating publish without a trace walk.
-                if cmd == "_return":
-                    jid = load.get("jid")
-                    if jid is not None:
-                        span_attrs["salt.jid"] = str(jid)
-                    fun = load.get("fun")
-                    if fun is not None:
-                        span_attrs["salt.fun"] = fun
-                # Publish-leg correlation: ``publish`` is directed at
-                # the master, not a specific minion, so
-                # ``salt.req.minion_id`` is always empty.  Fill in the
-                # jid + target expression so the span is joinable to
-                # the originating publish via ``salt.jid`` or
-                # ``salt.pub.tgt``.
-                elif cmd == "publish":
-                    jid = load.get("jid")
-                    if jid is not None:
-                        span_attrs["salt.jid"] = str(jid)
-                    tgt = load.get("tgt")
-                    if tgt is not None:
-                        span_attrs["salt.pub.tgt"] = (
-                            str(tgt) if not isinstance(tgt, str) else tgt
-                        )
-            with salt.utils.tracing.start_span(
-                span_name,
-                kind=salt.utils.tracing.SpanKind.SERVER,
-                attributes=span_attrs,
-                context=trace_ctx,
-            ):
-                ret, req_opts = await self.payload_handler(payload)
+            ret, req_opts = await self.payload_handler(payload)
 
             req_fun = req_opts.get("fun", "send")
             if req_fun == "send_clear":
@@ -1648,7 +1600,6 @@ class PubServerChannel:
         # short-circuit silently when ``is_enabled()`` is False, so without
         # this call cross-process trace context propagation is a no-op in
         # the forked daemon.
-        salt.utils.tracing.configure(self.opts)
         if self.opts["pub_server_niceness"] and not salt.utils.platform.is_windows():
             log.debug(
                 "setting Publish daemon niceness to %i",
@@ -1794,31 +1745,8 @@ class PubServerChannel:
             load.get("jid", None),
             repr(load)[:40],
         )
-        salt.utils.metrics.counter(
-            "salt.jobs.published",
-            description="Jobs published from the master to minions.",
-        ).add(
-            1,
-            attributes={
-                "fun": load.get("fun", "") if isinstance(load, dict) else "",
-            },
-        )
-        if isinstance(load, dict):
-            salt.utils.tracing.inject(load)
-        with salt.utils.tracing.start_span(
-            "salt.pub.send",
-            attributes={
-                "salt.pub.jid": (
-                    str(load.get("jid", "")) if isinstance(load, dict) else ""
-                ),
-                "salt.pub.fun": load.get("fun", "") if isinstance(load, dict) else "",
-                "salt.pub.tgt_type": (
-                    load.get("tgt_type", "") if isinstance(load, dict) else ""
-                ),
-            },
-        ):
-            payload = salt.payload.dumps(load)
-            await self.transport.publish(payload)
+        payload = salt.payload.dumps(load)
+        await self.transport.publish(payload)
 
 
 class MasterPubServerChannel:
@@ -1869,7 +1797,6 @@ class MasterPubServerChannel:
         if HAS_SETPROCTITLE:
             setproctitle.setproctitle("EventPublisher")
         import salt.master  # pylint: disable=import-outside-toplevel
-        salt.utils.tracing.configure(self.opts)
         if (
             self.opts.get("event_publisher_niceness")
             and not salt.utils.platform.is_windows()

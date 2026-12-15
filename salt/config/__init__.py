@@ -997,7 +997,6 @@ VALID_OPTS = immutabletypes.freeze(
         # The queue size for workers in the reactor
         "reactor_worker_hwm": int,
         # Defines engines. See https://docs.saltproject.io/en/latest/topics/engines/
-        "engines": list,
         # Whether or not to store runner returns in the job cache
         "runner_returns": bool,
         "serial": str,
@@ -1130,7 +1129,6 @@ VALID_OPTS = immutabletypes.freeze(
         "ssh_run_pre_flight": bool,
         "cluster_mode": bool,
         "sqlite_queue_dir": str,
-        "queue_dirs": list,
         # Instructs the minion to ping its master(s) every n number of minutes. Used
         # primarily as a mitigation technique against minion disconnects.
         "ping_interval": int,
@@ -1232,7 +1230,6 @@ VALID_OPTS = immutabletypes.freeze(
         "multifunc_ordered": bool,
         # Controls whether beacons are set up before a connection
         # to the master is attempted.
-        "beacons_before_connect": bool,
         # Controls whether the scheduler is set up before a connection
         # to the master is attempted.
         "scheduler_before_connect": bool,
@@ -1339,14 +1336,6 @@ VALID_OPTS = immutabletypes.freeze(
         "eauth_tokens.cache_driver": (type(None), str),
         # eauth tokens cluster id override
         "eauth_tokens.cluster_id": (type(None), str),
-        # OpenTelemetry tracing configuration block.  Disabled by default;
-        # when enabled, salt daemons emit W3C-TraceContext-propagated spans
-        # via an OTLP exporter.
-        "tracing": dict,
-        # OpenTelemetry metrics configuration block.  Disabled by default;
-        # when enabled, salt daemons emit counters, histograms and
-        # observable gauges via OTLP push or a Prometheus pull endpoint.
-        "metrics": dict,
         # sqlalchemy settings
         "sqlalchemy.dsn": (type(None), str),
         "sqlalchemy.drivername": (type(None), str),
@@ -1616,7 +1605,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "reactor_refresh_interval": 60,
         "reactor_worker_threads": 10,
         "reactor_worker_hwm": 10000,
-        "engines": [],
         "tcp_keepalive": True,
         "tcp_keepalive_idle": 300,
         "tcp_keepalive_cnt": -1,
@@ -1659,7 +1647,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "ssl": None,
         "disable_aes_with_tls": False,
         "multifunc_ordered": False,
-        "beacons_before_connect": False,
         "scheduler_before_connect": False,
         "cache": "localfs",
         "salt_cp_chunk_size": 65536,
@@ -1684,77 +1671,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "signing_algorithm": "PKCS1v15-SHA1",
         "keys.cache_driver": "localfs_key",
         "pillar.cache_driver": None,
-        "tracing": {
-            "enabled": False,
-            "exporter": "otlp-http",
-            "endpoint": "",
-            "service_name": "",
-            "sampler": "parent_based",
-            "sampler_arg": 1.0,
-            "resource_attributes": {},
-            "insecure": True,
-            "headers": {},
-        },
-        "metrics": {
-            "enabled": False,
-            "exporter": "otlp-http",
-            "endpoint": "",
-            "service_name": "",
-            "resource_attributes": {},
-            "insecure": True,
-            "headers": {},
-            "export_interval_seconds": 60,
-            "prometheus": {
-                "host": "127.0.0.1",
-                "port": 9464,
-            },
-            "histogram_boundaries": {
-                "salt.job.duration": [
-                    1,
-                    5,
-                    10,
-                    25,
-                    50,
-                    100,
-                    250,
-                    500,
-                    1000,
-                    2500,
-                    5000,
-                    10000,
-                    30000,
-                    60000,
-                ],
-                "salt.minion.exec.duration": [
-                    1,
-                    5,
-                    10,
-                    25,
-                    50,
-                    100,
-                    250,
-                    500,
-                    1000,
-                    2500,
-                    5000,
-                    10000,
-                ],
-                "salt.master.requests.duration": [
-                    1,
-                    5,
-                    10,
-                    25,
-                    50,
-                    100,
-                    250,
-                    500,
-                    1000,
-                    2500,
-                    5000,
-                    10000,
-                ],
-            },
-        },
     }
 )
 
@@ -1972,7 +1888,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "reactor_refresh_interval": 60,
         "reactor_worker_threads": 10,
         "reactor_worker_hwm": 10000,
-        "engines": [],
         "event_return": "",
         "event_return_queue": 0,
         "event_return_whitelist": [],
@@ -2056,7 +1971,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "ssh_config_file": os.path.join(salt.syspaths.HOME_DIR, ".ssh", "config"),
         "cluster_mode": False,
         "sqlite_queue_dir": os.path.join(salt.syspaths.CACHE_DIR, "master", "queues"),
-        "queue_dirs": [],
         "cli_summary": False,
         "max_minions": 0,
         "master_sign_key_name": "master_sign",
@@ -2192,77 +2106,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "pillar.cache_driver": None,
         "eauth_tokens.cache_driver": None,
         "eauth_tokens.cluster_id": None,
-        "tracing": {
-            "enabled": False,
-            "exporter": "otlp-http",
-            "endpoint": "",
-            "service_name": "",
-            "sampler": "parent_based",
-            "sampler_arg": 1.0,
-            "resource_attributes": {},
-            "insecure": True,
-            "headers": {},
-        },
-        "metrics": {
-            "enabled": False,
-            "exporter": "otlp-http",
-            "endpoint": "",
-            "service_name": "",
-            "resource_attributes": {},
-            "insecure": True,
-            "headers": {},
-            "export_interval_seconds": 60,
-            "prometheus": {
-                "host": "127.0.0.1",
-                "port": 9464,
-            },
-            "histogram_boundaries": {
-                "salt.job.duration": [
-                    1,
-                    5,
-                    10,
-                    25,
-                    50,
-                    100,
-                    250,
-                    500,
-                    1000,
-                    2500,
-                    5000,
-                    10000,
-                    30000,
-                    60000,
-                ],
-                "salt.minion.exec.duration": [
-                    1,
-                    5,
-                    10,
-                    25,
-                    50,
-                    100,
-                    250,
-                    500,
-                    1000,
-                    2500,
-                    5000,
-                    10000,
-                ],
-                "salt.master.requests.duration": [
-                    1,
-                    5,
-                    10,
-                    25,
-                    50,
-                    100,
-                    250,
-                    500,
-                    1000,
-                    2500,
-                    5000,
-                    10000,
-                ],
-            },
-        },
         # XXX Create separate cli config file
         "encryption_algorithm": "OAEP-SHA1",
         "signing_algorithm": "PKCS1v15-SHA1",
@@ -2925,7 +2768,7 @@ def minion_config(
     )
     opts["__role"] = role
     if role != "master":
-        apply_sdb(opts)
+        _reject_sdb(opts)
         _validate_opts(opts)
     salt.features.setup_features(opts)
     # Convert to OptsDict for memory efficiency
@@ -2937,7 +2780,7 @@ def minion_config(
 def mminion_config(path, overrides, ignore_config_errors=True):
     opts = minion_config(path, ignore_config_errors=ignore_config_errors, role="master")
     opts.update(overrides)
-    apply_sdb(opts)
+    _reject_sdb(opts)
 
     _validate_opts(opts)
     # Reuse a grains dict the caller already computed (e.g. a forked
@@ -2960,59 +2803,17 @@ def mminion_config(path, overrides, ignore_config_errors=True):
     return opts
 
 
-def apply_sdb(opts, sdb_opts=None, _visited=None):
-    """
-    Recurse for sdb:// links for opts
-    """
-    if sdb_opts is None:
-        sdb_opts = opts
-    if _visited is None:
-        _visited = set()
-
-    # Track visited objects to prevent circular references
-    # For OptsDict proxies, track the parent OptsDict to avoid new proxy instances
-    # from being treated as new objects (which causes infinite recursion)
-    try:
-        from salt.utils.optsdict import DictProxy, ListProxy
-
-        if isinstance(sdb_opts, (DictProxy, ListProxy)):
-            # Track the parent OptsDict instead of the proxy
-            parent = object.__getattribute__(sdb_opts, "_parent")
-            obj_id = id(parent)
-        else:
-            obj_id = id(sdb_opts)
-    except (ImportError, AttributeError):
-        # Fallback if optsdict not available or not a proxy
-        obj_id = id(sdb_opts)
-
-    if obj_id in _visited:
-        return sdb_opts
-    _visited.add(obj_id)
-
-    if isinstance(sdb_opts, str) and sdb_opts.startswith("sdb://"):
-        # Late load of SDB to keep CLI light
-        import salt.utils.sdb
-
-        return salt.utils.sdb.sdb_get(sdb_opts, opts)
-    elif isinstance(sdb_opts, dict):
-        # Create a list of items to avoid modifying dict during iteration
-        # This is especially important for OptsDict which has special iteration behavior
-        items = list(sdb_opts.items())
-        for key, value in items:
-            if value is None:
-                continue
-            sdb_opts[key] = apply_sdb(opts, value, _visited)
-    elif isinstance(sdb_opts, list):
-        for key, value in enumerate(sdb_opts):
-            if value is None:
-                continue
-            sdb_opts[key] = apply_sdb(opts, value, _visited)
-
-    return sdb_opts
-
-
-# ----- Salt Cloud Configuration Functions ---------------------------------->
-# <---- Salt Cloud Configuration Functions -----------------------------------
+def _reject_sdb(opts):
+    """Reject unresolved secret references, including nested configuration."""
+    pending = [opts]
+    seen = set()
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str) and value.startswith("sdb://"):
+            raise salt.exceptions.SaltConfigurationError("SDB is unsupported")
+        if isinstance(value, (dict, list, tuple)) and id(value) not in seen:
+            seen.add(id(value))
+            pending.extend(value.values() if isinstance(value, dict) else value)
 
 
 def _cache_id(minion_id, cache_file):
@@ -3346,8 +3147,6 @@ def apply_minion_config(
     prepend_root_dir(opts, prepend_root_dirs)
 
     # if there is no beacons option yet, add an empty beacons dict
-    if "beacons" not in opts:
-        opts["beacons"] = {}
 
     if overrides.get("ipc_write_buffer", "") == "dynamic":
         opts["ipc_write_buffer"] = _DFLT_IPC_WBUFFER
@@ -3471,7 +3270,7 @@ def master_config(
         opts["nodegroups"] = DEFAULT_MASTER_OPTS.get("nodegroups", {})
     if salt.utils.data.is_dictlist(opts["nodegroups"]):
         opts["nodegroups"] = salt.utils.data.repack_dictlist(opts["nodegroups"])
-    apply_sdb(opts)
+    _reject_sdb(opts)
     salt.features.setup_features(opts)
     # Convert to OptsDict for memory efficiency
     return salt.utils.optsdict.OptsDict.from_dict(opts, name="master_config")

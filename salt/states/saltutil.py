@@ -85,34 +85,6 @@ def sync_all(name, **kwargs):
     return ret
 
 
-def sync_beacons(name, **kwargs):
-    """
-    Performs the same task as saltutil.sync_beacons module
-    See :mod:`saltutil module for full list of options <salt.modules.saltutil>`
-
-    .. code-block:: yaml
-
-        sync_everything:
-          saltutil.sync_beacons:
-            - refresh: True
-    """
-    return _sync_single(name, "beacons", **kwargs)
-
-
-def sync_engines(name, **kwargs):
-    """
-    Performs the same task as saltutil.sync_engines module
-    See :mod:`saltutil module for full list of options <salt.modules.saltutil>`
-
-    .. code-block:: yaml
-
-        sync_everything:
-          saltutil.sync_engines:
-            - refresh: True
-    """
-    return _sync_single(name, "engines", **kwargs)
-
-
 def sync_grains(name, **kwargs):
     """
     Performs the same task as saltutil.sync_grains module
@@ -251,20 +223,6 @@ def sync_returners(name, **kwargs):
             - refresh: True
     """
     return _sync_single(name, "returners", **kwargs)
-
-
-def sync_sdb(name, **kwargs):
-    """
-    Performs the same task as saltutil.sync_sdb module
-    See :mod:`saltutil module for full list of options <salt.modules.saltutil>`
-
-    .. code-block:: yaml
-
-        sync_everything:
-          saltutil.sync_sdb:
-            - refresh: True
-    """
-    return _sync_single(name, "sdb", **kwargs)
 
 
 def sync_states(name, **kwargs):
