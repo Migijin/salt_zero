@@ -20,6 +20,15 @@ Read [ROADMAP.md](ROADMAP.md) before selecting work. This charter defines enduri
 - The intended default renderer is `jinja|yte`, powered by aio-yte. Run Jinja text preprocessing first, then aio-yte structured YAML rendering; test the stage boundary before switching defaults; preserve existing `jinja|yaml` formulas, renderer overrides and salt:// compatibility. Keep Salt and Zalt runtime paths separate during migration.
 - Provide structured events, resource inventory, health, drift and audit history for dashboards and agents. Alert users through Hermes or OpenClaw first; mutations require explicit authorization.
 
+## Adapter-first resource providers
+
+- Wrap existing, maintained CLI tools, APIs or SDKs rather than reimplementing their functionality. Zalt owns resource contracts, reconciliation, orchestration and normalized results; the underlying tool owns its domain behavior.
+- Map existing operations onto create/get/update/delete/list wherever meaningful. Tailscale, Hermes, OpenClaw, Idem and even existing Salt installations are intended provider candidates. External Salt delegation is optional, never a dependency of the core.
+- Prefer stable, documented interfaces and machine-readable output (e.g. JSON). Keep adapters thin: validate inputs, invoke the tool, normalize resource identifiers/attributes and translate errors. Use native Python only where wrapping is unavailable, unreliable or demonstrably inappropriate.
+- Keep get/list read-only; distinguish missing resources from permission, transport and execution failures. Declare unsupported operations and immutable attributes explicitly rather than fabricating CRUD semantics. Let the generic reconciler own idempotence, change planning and dry runs.
+- Use asynchronous subprocess execution with explicit argv, bounded timeouts, cancellation/cleanup and checked return codes; avoid shell interpolation. For APIs use maintained clients where practical, scoped credentials and redacted results. Do not blindly retry ambiguous mutations.
+- New provider implementations belong in extensions, not core. Test representative adapter contracts and the required integration path. This direction does not expand the initial reduction phase.
+
 ## Contributor and agent workflow
 
 1. Inspect code, git status, existing issues and roadmap dependencies. Select one ready task; reference its ID in the PR.

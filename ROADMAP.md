@@ -42,8 +42,9 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 | Z07 | POP characterization and integration design | 4 | 2 | 2.00 | Z00,Z34 | Characterize imported hub/loader/contracts; design migration into native core; ext/pop not a permanent dependency |
 | Z08 | Default `jinja\|yte` renderer (aio-yte) | 4 | 2 | 2.00 | Z03,Z04 | Run Jinja text preprocessing then aio-yte structured YAML rendering; verify intermediate data types; test native YTE, mixed templates, existing `jinja\|yaml` formulas, renderer overrides and salt:// behavior before changing the default |
 | Z09 | Structured event and audit schema | 4 | 2 | 2.00 | Z04,Z05 | Versioned events with severity, actor, target, correlation, outcome; redaction and authorization tested |
+| Z35 | Thin CLI/API provider adapter reference | 4 | 2 | 2.00 | Z11,Z12,Z16 | Demonstrate a small real CLI or API wrapper, normalized results, read-only get/list, timeouts and failure handling, generic reconciliation and nonmutating dry run; no domain reimplementation |
 | Z10 | Compatibility comparison suite | 5 | 3 | 1.67 | Z04,Z05 | Independent equivalent Debian fixtures compare normalized results, final state, requisites and failures |
-| Z11 | CRUD+List resource contract | 5 | 3 | 1.67 | Z07,Z10 | Typed create/get/update/delete/list, stable resource ID, normalized output, explicit errors, dry-run contract |
+| Z11 | CRUD+List resource contract | 5 | 3 | 1.67 | Z07,Z10 | Typed create/get/update/delete/list, stable resource ID, normalized output, explicit errors, missing-resource and unsupported-operation semantics, dry-run contract |
 | Z12 | Generic reconciliation | 5 | 3 | 1.67 | Z11 | present/absent/describe; no mutation during dry run; idempotence and failure propagation |
 | Z13 | Agent notification adapter | 3 | 2 | 1.50 | Z09 | Hermes/OpenClaw receives critical events, deduplicates alerts, reports evidence without mutation |
 | Z14 | OS-specific grain packages | 4 | 3 | 1.33 | Z07,Z10 | grain-linux/grain-deb derived from authorized Idem work; platform selection and legacy grain parity |
@@ -53,11 +54,12 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 | Z18 | Async event delivery | 5 | 4 | 1.25 | Z09,Z17 | Authorized subscriptions, backpressure, delivery semantics, replay and slow-consumer tests; transport decision documented |
 | Z20 | Secure dynamic extension provisioning | 4 | 4 | 1.00 | Z14,Z16,Z17 | Select platform-specific dependencies, pin/verify artifacts, isolate environments, support rollback |
 | Z21 | Docker resources and managed endpoints | 3 | 3 | 1.00 | Z12,Z17 | Discover containers, expose authorized addressable endpoints and manage lifecycle via contracts |
-| Z22 | Tailscale resource extension | 3 | 3 | 1.00 | Z12 | CRUD/list against mocked or dedicated test tailnet; no production credentials |
+| Z22 | Tailscale resource extension | 3 | 3 | 1.00 | Z35 | Thin adapter over supported CLI/API operations; normalized resource results against mocked or dedicated test tailnet; no production credentials |
 | Z23 | Resource inventory, drift and health | 4 | 4 | 1.00 | Z12,Z14,Z18 | Desired/actual state, service status, package updates, timestamps, stale data and evidence |
 | Z24 | Repository maintenance automation | 3 | 3 | 1.00 | Z04 | Dedicated agent identity, dependency/CI monitoring, issues and PRs; no self-merge or production deployments |
 | Z25 | Migration and rollback | 5 | 5 | 1.00 | Z15,Z17,Z19,Z20,Z33 | Existing config, keys and formulas migrate safely; separate runtime paths, coexistence and rollback tested |
 | Z26 | Whole-lab beta certification | 5 | 5 | 1.00 | Z18,Z23,Z25 | Maintainer-approved beta and home-lab parity; no dependency on installed Salt; release evidence |
+| Z36 | Optional external tool providers | 3 | 3 | 1.00 | Z35 | Evaluate Hermes, OpenClaw, Idem and Salt adapters for supported resource operations; select actual lab use cases; external installations optional; document unavailable operations |
 | Z27 | Open-source dashboard foundation | 3 | 4 | 0.75 | Z09,Z23 | Evaluate existing dashboard bases; show minions, expected services, drift, updates, jobs and agent audit |
 | Z28 | AI-assisted provisioning and remediation plans | 3 | 4 | 0.75 | Z13,Z18,Z23 | Agent can investigate, preview and propose changes; explicit authorization and audit for mutations |
 | Z29 | Cython/Rust optimization experiments | 2 | 5 | 0.40 | Z16,Z17 | Profiling identifies bottleneck; benchmark candidate and preserve Python extension compatibility; adopt only with measurable benefit |
@@ -69,6 +71,10 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 - Core: resource contracts, generic states, POP integration, compatibility and async runtime certified.
 - Operations: event/audit interfaces, provisioning, inventory, migration and rollback verified.
 - First release: Z26 passes; maintainer authorizes production use. Dashboard, autonomous maintenance and language experiments do not block the first release unless the maintainer changes scope.
+
+## Provider design
+
+Prefer adapters over reimplementation. Zalt should manage existing tools via their CLI or API, mapping supported operations to CRUD+List and translating their outputs to the common resource contract. Keep domain behavior in the original tools and reconciliation in Zalt. A provider may delegate to external Salt or Idem when installed, without making either mandatory for the core. Hermes, OpenClaw and Tailscale are candidate providers, not commitments to unsupported operations. No new adapters are prerequisites for the reduction gate.
 
 ## Scope decisions
 
