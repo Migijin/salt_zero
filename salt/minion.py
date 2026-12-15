@@ -3,10 +3,8 @@ Routines to set up a minion
 """
 
 import asyncio
-import binascii
 import collections
 import contextlib
-import copy
 import errno
 import gc
 import logging
@@ -22,7 +20,6 @@ import time
 import traceback
 import types
 import uuid
-from collections import OrderedDict
 
 import tornado
 import tornado.ioloop
@@ -65,7 +62,6 @@ import salt.utils.process
 import salt.utils.resource_warnings
 import salt.utils.resources
 import salt.utils.schedule
-import salt.utils.ssdp
 import salt.utils.state
 import salt.utils.stringutils
 import salt.utils.tracing
@@ -79,7 +75,6 @@ from salt.exceptions import (
     CommandNotFoundError,
     SaltClientError,
     SaltDaemonNotRunning,
-    SaltException,
     SaltInvocationError,
     SaltMasterUnresolvableError,
     SaltReqTimeoutError,
@@ -658,34 +653,6 @@ def load_args_and_kwargs(func, args, data=None, ignore_invalid=False):
     return _args, _kwargs
 
 
-def eval_master_func(opts):
-    """
-    Evaluate master function if master type is 'func'
-    and save it result in opts['master']
-    """
-    if "__master_func_evaluated" not in opts:
-        # split module and function and try loading the module
-        mod_fun = opts["master"]
-        mod, fun = mod_fun.split(".")
-        try:
-            master_mod = salt.loader.raw_mod(opts, mod, fun)
-            if not master_mod:
-                raise KeyError
-            # we take whatever the module returns as master address
-            opts["master"] = master_mod[mod_fun]()
-            # Check for valid types
-            if not isinstance(opts["master"], ((str,), list)):
-                raise TypeError
-            opts["__master_func_evaluated"] = True
-        except KeyError:
-            log.error("Failed to load module %s", mod_fun)
-            sys.exit(salt.defaults.exitcodes.EX_GENERIC)
-        except TypeError:
-            log.error("%s returned from %s is not a string", opts["master"], mod_fun)
-            sys.exit(salt.defaults.exitcodes.EX_GENERIC)
-        log.info("Evaluated master from module: %s", mod_fun)
-
-
 def master_event(type, master=None):
     """
     Centralized master event function which will return event type based on event_map
@@ -693,7 +660,6 @@ def master_event(type, master=None):
     event_map = {
         "connected": "__master_connected",
         "disconnected": "__master_disconnected",
-        "failback": "__master_failback",
         "alive": "__master_alive",
     }
 
@@ -1186,148 +1152,17 @@ class MinionBase:
         return []
 
     async def eval_master(
-        self, opts, timeout=60, safe=True, failed=False, failback=False
+        self, opts, timeout=60, safe=True, failed=False
     ):
         """
-        Evaluates and returns a tuple of the current master address and the pub_channel.
-
-        In standard mode, just creates a pub_channel with the given master address.
-
-        With master_type=func evaluates the current master address from the given
-        module and then creates a pub_channel.
-
-        With master_type=failover takes the list of masters and loops through them.
-        The first one that allows the minion to create a pub_channel is then
-        returned. If this function is called outside the minions initialization
-        phase (for example from the minions main event-loop when a master connection
-        loss was detected), 'failed' should be set to True. The current
-        (possibly failed) master will then be removed from the list of masters.
+        Connect to the configured master or run locally with master_type disable.
         """
-        # return early if we are not connecting to a master
         if opts["master_type"] == "disable":
-            log.warning("Master is set to disable, skipping connection")
             self.connected = False
-            return (None, None)
+            return None, None
+        if opts["master_type"] != "str" or not isinstance(opts["master"], str):
+            raise SaltClientError("Configure a single master address")
 
-        # Run masters discovery over SSDP. This may modify the whole configuration,
-        # depending of the networking and sets of masters.
-        self._discover_masters()
-
-        # check if master_type was altered from its default
-        if opts["master_type"] != "str" and opts["__role"] != "syndic":
-            # check for a valid keyword
-            if opts["master_type"] == "func":
-                eval_master_func(opts)
-
-            # if failover or distributed is set, master has to be of type list
-            elif opts["master_type"] in ("failover", "distributed"):
-                if isinstance(opts["master"], list):
-                    log.info(
-                        "Got list of available master addresses: %s", opts["master"]
-                    )
-
-                    if opts["master_type"] == "distributed":
-                        master_len = len(opts["master"])
-                        if master_len > 1:
-                            secondary_masters = opts["master"][1:]
-                            master_idx = binascii.crc32(opts["id"]) % master_len
-                            try:
-                                preferred_masters = opts["master"]
-                                preferred_masters[0] = opts["master"][master_idx]
-                                preferred_masters[1:] = [
-                                    m
-                                    for m in opts["master"]
-                                    if m != preferred_masters[0]
-                                ]
-                                opts["master"] = preferred_masters
-                                log.info(
-                                    "Distributed to the master at '%s'.",
-                                    opts["master"][0],
-                                )
-                            except (KeyError, AttributeError, TypeError):
-                                log.warning(
-                                    "Failed to distribute to a specific master."
-                                )
-                        else:
-                            log.warning(
-                                "master_type = distributed needs more than 1 master."
-                            )
-
-                    if opts["master_shuffle"]:
-                        log.warning(
-                            "Use of 'master_shuffle' detected. 'master_shuffle' is"
-                            " deprecated in favor of 'random_master'. Please update"
-                            " your minion config file."
-                        )
-                        opts["random_master"] = opts["master_shuffle"]
-
-                    opts["auth_tries"] = 0
-                    if (
-                        opts["master_failback"]
-                        and opts["master_failback_interval"] == 0
-                    ):
-                        opts["master_failback_interval"] = opts["master_alive_interval"]
-                # if opts['master'] is a str and we have never created opts['master_list']
-                elif isinstance(opts["master"], str) and ("master_list" not in opts):
-                    # We have a string, but a list was what was intended. Convert.
-                    # See issue 23611 for details
-                    opts["master"] = [opts["master"]]
-                elif opts["__role"] == "syndic":
-                    log.info("Syndic setting master_syndic to '%s'", opts["master"])
-
-                # if failed=True, the minion was previously connected
-                # we're probably called from the minions main-event-loop
-                # because a master connection loss was detected. remove
-                # the possibly failed master from the list of masters.
-                elif failed:
-                    if failback:
-                        # failback list of masters to original config
-                        opts["master"] = opts["master_list"]
-                    else:
-                        log.info(
-                            "Moving possibly failed master %s to the end of "
-                            "the list of masters",
-                            opts["master"],
-                        )
-                        if opts["master"] in opts["local_masters"]:
-                            # create new list of master with the possibly failed
-                            # one moved to the end
-                            failed_master = opts["master"]
-                            opts["master"] = [
-                                x for x in opts["local_masters"] if opts["master"] != x
-                            ]
-                            opts["master"].append(failed_master)
-                        else:
-                            opts["master"] = opts["master_list"]
-                else:
-                    log.error(
-                        "master_type set to 'failover' but 'master' is not of type list"
-                        " but of type %s",
-                        type(opts["master"]),
-                    )
-                    sys.exit(salt.defaults.exitcodes.EX_GENERIC)
-                # If failover is set, minion have to failover on DNS errors instead of retry DNS resolve.
-                # See issue 21082 for details
-                if opts["retry_dns"] and opts["master_type"] == "failover":
-                    # Auto-correcting a config knob is informational, not a
-                    # critical failure; operators scanning for CRITICAL lines
-                    # should not be paged for a helpful default fix-up.
-                    log.info(
-                        "'master_type' set to 'failover' but 'retry_dns' is not 0."
-                        " Setting 'retry_dns' to 0 to failover to the next master on"
-                        " DNS errors."
-                    )
-                    opts["retry_dns"] = 0
-            else:
-                log.error(
-                    "Invalid keyword '%s' for variable 'master_type'",
-                    opts["master_type"],
-                )
-                sys.exit(salt.defaults.exitcodes.EX_GENERIC)
-
-        # FIXME: if SMinion don't define io_loop, it can't switch master see #29088
-        # Specify kwargs for the channel factory so that SMinion doesn't need to define an io_loop
-        # (The channel factories will set a default if the kwarg isn't passed)
         factory_kwargs = {"timeout": timeout, "safe": safe}
         if getattr(self, "io_loop", None):
             factory_kwargs["io_loop"] = self.io_loop  # pylint: disable=no-member
@@ -1335,252 +1170,66 @@ class MinionBase:
         tries = opts.get("master_tries", 1)
         attempts = 0
 
-        # if we have a list of masters, loop through them and be
-        # happy with the first one that allows us to connect
-        if isinstance(opts["master"], list):
-            conn = False
-            last_exc = None
-            opts["master_uri_list"] = []
-            opts["local_masters"] = copy.copy(opts["master"])
-
-            # shuffle the masters and then loop through them
-            if opts["random_master"]:
-                # master_failback is only used when master_type is set to failover
-                if opts["master_type"] == "failover" and opts["master_failback"]:
-                    secondary_masters = opts["local_masters"][1:]
-                    random.shuffle(secondary_masters)
-                    opts["local_masters"][1:] = secondary_masters
-                else:
-                    random.shuffle(opts["local_masters"])
-
-            # This sits outside of the connection loop below because it needs to set
-            # up a list of master URIs regardless of which masters are available
-            # to connect _to_. This is primarily used for masterless mode, when
-            # we need a list of master URIs to fire calls back to.
-            for master in opts["local_masters"]:
-                opts["master"] = master
-                opts.update(prep_ip_port(opts))
-                if opts["master_type"] == "failover":
-                    try:
-                        opts["master_uri_list"].append(
-                            resolve_dns(opts, False)["master_uri"]
-                        )
-                    except SaltClientError:
-                        continue
-                else:
-                    opts["master_uri_list"].append(resolve_dns(opts)["master_uri"])
-
-            if not opts["master_uri_list"]:
-                msg = "No master could be resolved"
-                log.error(msg)
-                raise SaltClientError(msg)
-
-            pub_channel = None
-            while True:
-                if attempts != 0:
-                    # Give up a little time between connection attempts
-                    # to allow the IOLoop to run any other scheduled tasks.
-                    await asyncio.sleep(opts["acceptance_wait_time"])
-                attempts += 1
-                if tries > 0:
-                    log.debug("Connecting to master. Attempt %s of %s", attempts, tries)
-                else:
-                    log.debug(
-                        "Connecting to master. Attempt %s (infinite attempts)", attempts
-                    )
-                for master in opts["local_masters"]:
-                    opts["master"] = master
-                    opts.update(prep_ip_port(opts))
-                    if opts["master_type"] == "failover":
-                        try:
-                            opts.update(resolve_dns(opts, False))
-                        except SaltClientError:
-                            continue
-                    else:
-                        opts.update(resolve_dns(opts))
-
-                    # on first run, update self.opts with the whole master list
-                    # to enable a minion to re-use old masters if they get fixed
-                    if "master_list" not in opts:
-                        opts["master_list"] = copy.copy(opts["local_masters"])
-
-                    self.opts = opts
-
-                    pub_channel = salt.channel.client.AsyncPubChannel.factory(
-                        opts, **factory_kwargs
-                    )
-                    try:
-                        await pub_channel.connect()
-                        conn = True
-                        # If we reached here, we are connected. We set pub_channel to None
-                        # so that the finally block doesn't close it, but we keep a reference
-                        # in the returnable variable.
-                        ret_pub_channel = pub_channel
-                        pub_channel = None
-                        break
-                    except SaltClientError as exc:
-                        last_exc = exc
-                        if exc.strerror.startswith("Could not access"):
-                            log.info(
-                                "Failed to initiate connection with Master %s: check"
-                                " ownership/permissions. Error message: %s",
-                                opts["master"],
-                                exc,
-                            )
-                        else:
-                            log.info(
-                                "Master %s could not be reached, trying next master (if"
-                                " any)",
-                                opts["master"],
-                            )
-                        continue
-                    finally:
-                        if pub_channel:
-                            pub_channel.close()
-
-                if conn:
-                    pub_channel = ret_pub_channel
-
-                if not conn:
-                    if attempts == tries:
-                        # Exhausted all attempts. Return exception.
-                        self.connected = False
-                        self.opts["master"] = copy.copy(self.opts["local_masters"])
-                        log.error(
-                            "No master could be reached or all masters "
-                            "denied the minion's connection attempt."
-                        )
-                        # If the code reaches this point, 'last_exc'
-                        # should already be set.
-                        raise last_exc  # pylint: disable=E0702
-                else:
-                    self.tok = pub_channel.auth.gen_token(b"salt")
-                    self.connected = True
-                    _store_master_cluster_id(self.opts, pub_channel)
-                    return (opts["master"], pub_channel)
-
-        # single master sign in
-        else:
-            # In multi-master mode the MinionManager spawns one Minion per
-            # master, each bound to a single master but inheriting the
-            # operator's ``random_master`` setting -- a documented way to
-            # spread salt-call load across an all-hot master list (see the
-            # ``random_master`` minion config docs). Those children are
-            # single-master by design, so only warn about a pointless
-            # ``random_master`` for a genuinely single-master minion.
-            if opts["random_master"] and not opts.get("multimaster"):
-                log.warning(
-                    "random_master is True but there is only one master specified."
-                    " Ignoring."
+        pub_channel = None
+        while True:
+            if attempts != 0:
+                # Give up a little time between connection attempts
+                # to allow the IOLoop to run any other scheduled tasks.
+                await asyncio.sleep(opts["acceptance_wait_time"])
+            attempts += 1
+            if tries > 0:
+                log.debug("Connecting to master. Attempt %s of %s", attempts, tries)
+            else:
+                log.debug(
+                    "Connecting to master. Attempt %s (infinite attempts)", attempts
                 )
+            opts.update(prep_ip_port(opts))
+            opts.update(resolve_dns(opts))
             pub_channel = None
-            while True:
-                if attempts != 0:
-                    # Give up a little time between connection attempts
-                    # to allow the IOLoop to run any other scheduled tasks.
-                    await asyncio.sleep(opts["acceptance_wait_time"])
-                attempts += 1
-                if tries > 0:
-                    log.debug("Connecting to master. Attempt %s of %s", attempts, tries)
-                else:
-                    log.debug(
-                        "Connecting to master. Attempt %s (infinite attempts)", attempts
-                    )
-                opts.update(prep_ip_port(opts))
-                opts.update(resolve_dns(opts))
-                pub_channel = None
-                ret_pub_channel = None
-                try:
-                    if self.opts["transport"] == "detect":
-                        self.opts["detect_mode"] = True
-                        for trans in salt.transport.TRANSPORTS:
-                            if trans == "zeromq" and not zmq:
-                                continue
-                            self.opts["transport"] = trans
-                            pub_channel = salt.channel.client.AsyncPubChannel.factory(
-                                self.opts, **factory_kwargs
-                            )
-                            await pub_channel.connect()
-                            if not pub_channel.auth.authenticated:
-                                # Close the unauthenticated channel before
-                                # the next iteration overwrites the
-                                # reference. See #68901.
-                                pub_channel.close()
-                                pub_channel = None
-                                continue
-                            del self.opts["detect_mode"]
-                            break
-                    else:
+            ret_pub_channel = None
+            try:
+                if self.opts["transport"] == "detect":
+                    self.opts["detect_mode"] = True
+                    for trans in salt.transport.TRANSPORTS:
+                        if trans == "zeromq" and not zmq:
+                            continue
+                        self.opts["transport"] = trans
                         pub_channel = salt.channel.client.AsyncPubChannel.factory(
                             self.opts, **factory_kwargs
                         )
                         await pub_channel.connect()
-                    self.tok = pub_channel.auth.gen_token(b"salt")
-                    self.connected = True
-                    _store_master_cluster_id(self.opts, pub_channel)
-                    # Hand the channel off to the caller; clear the local so
-                    # the finally block does not close it.
-                    ret_pub_channel = pub_channel
-                    pub_channel = None
-                    return (opts["master"], ret_pub_channel)
-                except SaltClientError:
-                    if attempts == tries:
-                        # Exhausted all attempts. Return exception.
-                        self.connected = False
-                        raise
-                finally:
-                    # Ensure the pub channel is closed on every failure path,
-                    # not only SaltClientError. See #68901.
-                    if pub_channel is not None:
-                        pub_channel.close()
-
-    def _discover_masters(self):
-        """
-        Discover master(s) and decide where to connect, if SSDP is around.
-        This modifies the configuration on the fly.
-        :return:
-        """
-        if (
-            self.opts["master"] == DEFAULT_MINION_OPTS["master"]
-            and self.opts["discovery"] is not False
-        ):
-            master_discovery_client = salt.utils.ssdp.SSDPDiscoveryClient()
-            masters = {}
-            for att in range(self.opts["discovery"].get("attempts", 3)):
-                try:
-                    att += 1
-                    log.info("Attempting %s time(s) to discover masters", att)
-                    masters.update(master_discovery_client.discover())
-                    if not masters:
-                        time.sleep(self.opts["discovery"].get("pause", 5))
-                    else:
+                        if not pub_channel.auth.authenticated:
+                            # Close the unauthenticated channel before
+                            # the next iteration overwrites the
+                            # reference. See #68901.
+                            pub_channel.close()
+                            pub_channel = None
+                            continue
+                        del self.opts["detect_mode"]
                         break
-                except Exception as err:  # pylint: disable=broad-except
-                    log.error("SSDP discovery failure: %s", err)
-                    break
-
-            if masters:
-                policy = self.opts.get("discovery", {}).get("match", "any")
-                if policy not in ["any", "all"]:
-                    log.error(
-                        'SSDP configuration matcher failure: unknown value "%s". '
-                        'Should be "any" or "all"',
-                        policy,
-                    )
                 else:
-                    mapping = self.opts["discovery"].get("mapping", {})
-                    for addr, mappings in masters.items():
-                        for proto_data in mappings:
-                            cnt = len(
-                                [
-                                    key
-                                    for key, value in mapping.items()
-                                    if proto_data.get("mapping", {}).get(key) == value
-                                ]
-                            )
-                            if policy == "any" and bool(cnt) or cnt == len(mapping):
-                                self.opts["master"] = proto_data["master"]
-                                return
+                    pub_channel = salt.channel.client.AsyncPubChannel.factory(
+                        self.opts, **factory_kwargs
+                    )
+                    await pub_channel.connect()
+                self.tok = pub_channel.auth.gen_token(b"salt")
+                self.connected = True
+                _store_master_cluster_id(self.opts, pub_channel)
+                # Hand the channel off to the caller; clear the local so
+                # the finally block does not close it.
+                ret_pub_channel = pub_channel
+                pub_channel = None
+                return (opts["master"], ret_pub_channel)
+            except SaltClientError:
+                if attempts == tries:
+                    # Exhausted all attempts. Return exception.
+                    self.connected = False
+                    raise
+            finally:
+                # Ensure the pub channel is closed on every failure path,
+                # not only SaltClientError. See #68901.
+                if pub_channel is not None:
+                    pub_channel.close()
 
     def _return_retry_timer(self, max=False):
         """
@@ -2057,40 +1706,23 @@ class MinionManager(MinionBase):
         """
         Spawn all the coroutines which will sign in to masters
         """
-        masters = self.opts["master"]
-        if (self.opts["master_type"] in ("failover", "distributed")) or not isinstance(
-            self.opts["master"], list
-        ):
-            masters = [masters]
+        from salt.utils.optsdict import OptsDict
 
-        beacons_leader = True
-        schedule_leader = True
-        for master in masters:
-            # Use OptsDict copy-on-write instead of deepcopy
-            # Only master, multimaster, beacons_leader, and schedule_leader are
-            # mutated. Grains, pillar, and other large dicts are shared via
-            # copy-on-write
-            # self.opts is guaranteed to be OptsDict (set by MinionBase.__init__)
-            from salt.utils.optsdict import OptsDict
-
-            s_opts = OptsDict.from_parent(self.opts, name=f"minion_manager:{master}")
-            s_opts["master"] = master
-            s_opts["multimaster"] = True
-            s_opts["beacons_leader"] = beacons_leader
-            if beacons_leader:
-                beacons_leader = False
-            s_opts["schedule_leader"] = schedule_leader
-            if schedule_leader:
-                schedule_leader = False
-            minion = self._create_minion_object(
-                s_opts,
-                s_opts["auth_timeout"],
-                False,
-                io_loop=self.io_loop,
-                loaded_base_name="salt.loader.{}".format(s_opts["master"]),
-                jid_queue=self.jid_queue,
-            )
-            self._spawn_background(self._connect_minion(minion))
+        master = self.opts["master"]
+        if not isinstance(master, str):
+            raise SaltClientError("Configure a single master address")
+        s_opts = OptsDict.from_parent(self.opts, name=f"minion_manager:{master}")
+        s_opts["beacons_leader"] = True
+        s_opts["schedule_leader"] = True
+        minion = self._create_minion_object(
+            s_opts,
+            s_opts["auth_timeout"],
+            False,
+            io_loop=self.io_loop,
+            loaded_base_name="salt.loader.{}".format(s_opts["master"]),
+            jid_queue=self.jid_queue,
+        )
+        self._spawn_background(self._connect_minion(minion))
         self.io_loop.call_later(timeout, self._check_minions)
 
     async def _connect_minion(self, minion):
@@ -2648,31 +2280,10 @@ class Minion(MinionBase):
                 },
                 persist=True,
             )
-            if (
-                self.opts["master_failback"]
-                and "master_list" in self.opts
-                and self.opts["master"] != self.opts["master_list"][0]
-            ):
-                self.schedule.add_job(
-                    {
-                        master_event(type="failback"): {
-                            "function": "status.ping_master",
-                            "seconds": self.opts["master_failback_interval"],
-                            "jid_include": True,
-                            "maxrunning": 1,
-                            "return_job": False,
-                            "kwargs": {"master": self.opts["master_list"][0]},
-                        }
-                    },
-                    persist=True,
-                )
-            else:
-                self.schedule.delete_job(master_event(type="failback"), persist=True)
         else:
             self.schedule.delete_job(
                 master_event(type="alive", master=self.opts["master"]), persist=True
             )
-            self.schedule.delete_job(master_event(type="failback"), persist=True)
 
     def _prep_mod_opts(self):
         """
@@ -5373,30 +4984,9 @@ class Minion(MinionBase):
                     self.opts["master"],
                     data["tag"],
                 )
-        elif tag.startswith(master_event(type="disconnected")) or tag.startswith(
-            master_event(type="failback")
-        ):
-            # if the master disconnect event is for a different master, raise an exception
-            if (
-                tag.startswith(master_event(type="disconnected"))
-                and data["master"] != self.opts["master"]
-            ):
-                # not mine master, ignore
+        elif tag.startswith(master_event(type="disconnected")):
+            if data["master"] != self.opts["master"]:
                 return
-            if tag.startswith(master_event(type="failback")):
-                # if the master failback event is not for the top master, raise an exception
-                if data["master"] != self.opts["master_list"][0]:
-                    raise SaltException(
-                        "Bad master '{}' when mine failback is '{}'".format(
-                            data["master"], self.opts["master"]
-                        )
-                    )
-                # if the master failback event is for the current master, raise an exception
-                elif data["master"] == self.opts["master"][0]:
-                    raise SaltException(
-                        "Already connected to '{}'".format(data["master"])
-                    )
-
             if self.connected:
                 # we are not connected anymore
                 self.connected = False
@@ -5404,7 +4994,7 @@ class Minion(MinionBase):
                 if self.opts["transport"] != "tcp":
                     self.schedule.delete_job(name=master_event(type="alive"))
 
-                log.info("Trying to tune in to next master from master-list")
+                log.info("Reconnecting to configured master")
 
                 if hasattr(self, "pub_channel"):
                     self.pub_channel.on_recv(None)
@@ -5433,7 +5023,6 @@ class Minion(MinionBase):
                     master, self.pub_channel = await self.eval_master(
                         opts=self.opts,
                         failed=True,
-                        failback=tag.startswith(master_event(type="failback")),
                     )
                 except SaltClientError:
                     pass
@@ -5486,34 +5075,13 @@ class Minion(MinionBase):
                             schedule=schedule,
                         )
 
-                        if self.opts["master_failback"] and "master_list" in self.opts:
-                            if self.opts["master"] != self.opts["master_list"][0]:
-                                schedule = {
-                                    "function": "status.ping_master",
-                                    "seconds": self.opts["master_failback_interval"],
-                                    "jid_include": True,
-                                    "maxrunning": 1,
-                                    "return_job": False,
-                                    "kwargs": {"master": self.opts["master_list"][0]},
-                                }
-                                self.schedule.modify_job(
-                                    name=master_event(type="failback"),
-                                    schedule=schedule,
-                                )
-                            else:
-                                self.schedule.delete_job(
-                                    name=master_event(type="failback"), persist=True
-                                )
                 else:
                     self.restart = True
                     self.io_loop.stop()
 
         elif tag.startswith(master_event(type="connected")):
             # handle this event only once. otherwise it will pollute the log
-            # also if master type is failover all the reconnection work is done
-            # by `disconnected` event handler and this event must never happen,
-            # anyway check it to be sure
-            if not self.connected and self.opts["master_type"] != "failover":
+            if not self.connected:
                 log.info("Connection to master %s re-established", self.opts["master"])
                 self.connected = True
                 # modify the __master_alive job to only fire,
@@ -6517,947 +6085,7 @@ class Minion(MinionBase):
     # pylint: enable=W1701
 
 
-class Syndic(Minion):
-    """
-    Make a Syndic minion, this minion will use the minion keys on the
-    master to authenticate with a higher level master.
-    """
-
-    def __init__(self, opts, **kwargs):
-        self.local = None
-        self.forward_events = None
-        self._syndic_interface = opts.get("interface")
-        self._syndic = True
-        # force auth_safemode True because Syndic don't support autorestart
-        opts["auth_safemode"] = True
-        opts["loop_interval"] = 1
-        super().__init__(opts, **kwargs)
-        self.mminion = salt.minion.MasterMinion(opts)
-        self.jid_forward_cache = set()
-        self.jids = {}
-        self.raw_events = []
-        self.pub_future = None
-        self.async_req_channel = None
-
-    async def _handle_decoded_payload(self, data):
-        """
-        Override this method if you wish to handle the decoded data
-        differently.
-        """
-        trace_ctx = salt.utils.tracing.extract(data) if isinstance(data, dict) else None
-        # TODO: even do this??
-        data["to"] = int(data.get("to", self.opts["timeout"])) - 1
-        # Only forward the command if it didn't originate from ourselves
-        if data.get("master_id", 0) != self.opts.get("master_id", 1):
-            with salt.utils.tracing.start_span(
-                "salt.syndic.forward",
-                kind=salt.utils.tracing.SpanKind.SERVER,
-                attributes={
-                    "salt.fun": data.get("fun", ""),
-                    "salt.jid": str(data.get("jid", "")),
-                },
-                context=trace_ctx,
-            ):
-                await self.syndic_cmd(data)
-
-    async def syndic_cmd(self, data):
-        """
-        Take the now clear load and forward it on to the client cmd
-        """
-        # Set up default tgt_type
-        if "tgt_type" not in data:
-            data["tgt_type"] = "glob"
-
-        kwargs = {"auth_list": data.pop("auth_list", [])}
-
-        # optionally add a few fields to the publish data
-        for field in (
-            "master_id",  # which master the job came from
-            "user",  # which user ran the job
-        ):
-            if field in data:
-                kwargs[field] = data[field]
-
-        def timeout_handler(*args):
-            log.warning("Unable to forward pub data: %s", args[1])
-            return True
-
-        await self.local.pub_async(
-            data["tgt"],
-            data["fun"],
-            data["arg"],
-            data["tgt_type"],
-            data["ret"],
-            data["jid"],
-            data["to"],
-            io_loop=self.io_loop,
-            listen=False,
-            **kwargs,
-        )
-
-    def _send_req_sync(self, load, timeout):
-        return self.req_channel.send(
-            load, timeout=timeout, tries=self.opts["return_retry_tries"]
-        )
-
-    async def _send_req_async(self, load, timeout):
-        return await self.async_req_channel.send(
-            load, timeout=timeout, tries=self.opts["return_retry_tries"]
-        )
-
-    def fire_master_syndic_start(self):
-        # Send an event to the master that the minion is live
-        if self.opts["enable_legacy_startup_events"]:
-            # Old style event. Default flipped to False in 3009.0 release.
-            self._fire_master(
-                "Syndic {} started at {}".format(self.opts["id"], time.asctime()),
-                "syndic_start",
-            )
-        self._fire_master(
-            "Syndic {} started at {}".format(self.opts["id"], time.asctime()),
-            tagify([self.opts["id"], "start"], "syndic"),
-        )
-
-    # TODO: clean up docs
-    def tune_in_no_block(self):
-        """
-        Executes the tune_in sequence but omits extra logging and the
-        management of the event bus assuming that these are handled outside
-        the tune_in sequence
-        """
-        if self.req_channel:
-            self.req_channel.close()
-        if self.async_req_channel:
-            self.async_req_channel.close()
-
-        # Instantiate the local client
-        self.local = salt.client.get_local_client(
-            self.opts["_minion_conf_file"], io_loop=self.io_loop
-        )
-
-        # add handler to subscriber
-        self.pub_channel.on_recv(self._process_cmd_socket)
-        self.req_channel = salt.channel.client.ReqChannel.factory(self.opts)
-        self.async_req_channel = salt.channel.client.AsyncReqChannel.factory(self.opts)
-
-    async def _process_cmd_socket(self, payload):
-        if payload is not None and payload["enc"] == "aes":
-            log.trace("Handling payload")
-            await self._handle_decoded_payload(payload["load"])
-        # If it's not AES, and thus has not been verified, we do nothing.
-        # In the future, we could add support for some clearfuncs, but
-        # the syndic currently has no need.
-
-    async def reconnect(self):
-        if hasattr(self, "pub_channel"):
-            self.pub_channel.on_recv(None)
-            if hasattr(self.pub_channel, "close"):
-                self.pub_channel.close()
-            del self.pub_channel
-
-        # if eval_master finds a new master for us, self.connected
-        # will be True again on successful master authentication
-        master, self.pub_channel = await self.eval_master(opts=self.opts)
-
-        if self.connected:
-            self.opts["master"] = master
-            self.pub_channel.on_recv(self._process_cmd_socket)
-            log.info("Minion is ready to receive requests!")
-
-        return self
-
-    def destroy(self):
-        """
-        Tear down the syndic minion
-        """
-        # We borrowed the local clients poller so give it back before
-        # it's destroyed. Reset the local poller reference.
-        super().destroy()
-        if self.local is not None:
-            self.local.destroy()
-            self.local = None
-        if hasattr(self, "mminion") and self.mminion is not None:
-            self.mminion.destroy()
-            self.mminion = None
-
-        if self.forward_events is not None:
-            self.forward_events.stop()
-            self.forward_events = None
-
-
 # TODO: need a way of knowing if the syndic connection is busted
-class SyndicManager(MinionBase):
-    """
-    Make a MultiMaster syndic minion, this minion will handle relaying jobs and returns from
-    all minions connected to it to the list of masters it is connected to.
-
-    Modes (controlled by `syndic_mode`:
-        sync: This mode will synchronize all events and publishes from higher level masters
-        cluster: This mode will only sync job publishes and returns
-
-    Note: jobs will be returned best-effort to the requesting master. This also means
-    (since we are using zmq) that if a job was fired and the master disconnects
-    between the publish and return, that the return will end up in a zmq buffer
-    in this Syndic headed to that original master.
-
-    In addition, since these classes all seem to use a mix of blocking and non-blocking
-    calls (with varying timeouts along the way) this daemon does not handle failure well,
-    it will (under most circumstances) stall the daemon for ~15s trying to forward events
-    to the down master
-    """
-
-    # time to connect to upstream master
-    SYNDIC_CONNECT_TIMEOUT = 5
-    SYNDIC_EVENT_TIMEOUT = 5
-
-    def __init__(self, opts, io_loop=None):
-        opts["loop_interval"] = 1
-        super().__init__(opts)
-        self._closing = False
-        self.mminion = salt.minion.MasterMinion(opts)
-        # sync (old behavior), cluster (only returns and publishes)
-        self.syndic_mode = self.opts.get("syndic_mode", "sync")
-        self.syndic_failover = self.opts.get("syndic_failover", "random")
-
-        self.auth_wait = self.opts["acceptance_wait_time"]
-        self.max_auth_wait = self.opts["acceptance_wait_time_max"]
-
-        self._has_master = threading.Event()
-        self.jid_forward_cache = set()
-
-        if io_loop is None:
-            try:
-                self.io_loop = asyncio.get_running_loop()
-            except RuntimeError:
-                self.io_loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(self.io_loop)
-        else:
-            # Accept either asyncio loop or Tornado IOLoop (extract asyncio loop)
-            if isinstance(io_loop, asyncio.AbstractEventLoop):
-                self.io_loop = io_loop
-            else:
-                # Assume it's a Tornado IOLoop, extract the asyncio loop
-                self.io_loop = salt.utils.asynchronous.aioloop(io_loop)
-
-        # List of events
-        self.raw_events = []
-        # Dict of rets: {master_id: {event_tag: job_ret, ...}, ...}
-        self.job_rets = {}
-        # List of delayed job_rets which was unable to send for some reason and will be resend to
-        # any available master
-        self.delayed = []
-        # Keep track of retries for Syndics between multiple Master of Masters
-        self.tries = collections.defaultdict(int)
-        # Active pub futures: {master_id: (future, [job_ret, ...]), ...}
-        self.pub_futures = {}
-        # Local client (set in tune_in())
-        self.local = None
-        # Hold strong references to fire-and-forget tasks so CPython's
-        # garbage collector doesn't destroy them mid-``await`` -- see
-        # ``Minion._spawn_background`` and ``MinionManager._spawn_background``
-        # for the identical bug class. #70748.
-        self._background_tasks = set()
-
-    def _spawn_background(self, coro):
-        """
-        Schedule a fire-and-forget coroutine on ``self.io_loop`` while
-        keeping a strong reference to the resulting :class:`asyncio.Task`
-        until it completes. See ``Minion._spawn_background`` for the
-        rationale. #70748.
-        """
-        task = self.io_loop.create_task(coro)
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
-        return task
-
-    def _spawn_syndics(self):
-        """
-        Spawn all the coroutines which will sign in the syndics
-        """
-        self._syndics = OrderedDict()  # mapping of opts['master'] -> syndic
-        masters = self.opts["master"]
-        if not isinstance(masters, list):
-            masters = [masters]
-        for master in masters:
-            s_opts = copy.copy(self.opts)
-            s_opts["master"] = master
-
-            future = asyncio.Future()
-            self._syndics[master] = future
-
-            async def connect(future, s_opts):
-                try:
-                    future.set_result(await self._connect_syndic(s_opts))
-                except Exception as exc:  # pylint: disable=broad-except
-                    future.set_exception(exc)
-
-            self._spawn_background(connect(future, s_opts))
-
-    async def _connect_syndic(self, opts):
-        """
-        Create a syndic, and asynchronously connect it to a master
-        """
-        last = 0  # never have we signed in
-        auth_wait = opts["acceptance_wait_time"]
-        failed = False
-        while True:
-            log.debug("Syndic attempting to connect to %s", opts["master"])
-            try:
-                syndic = Syndic(
-                    opts,
-                    timeout=self.SYNDIC_CONNECT_TIMEOUT,
-                    safe=False,
-                    io_loop=self.io_loop,
-                )
-                await syndic.connect_master(failed=failed)
-                # set up the syndic to handle publishes (specifically not event forwarding)
-                syndic.tune_in_no_block()
-
-                # Send an event to the master that the minion is live
-                syndic.fire_master_syndic_start()
-
-                log.info("Syndic successfully connected to %s", opts["master"])
-                break
-            except SaltClientError as exc:
-                failed = True
-                # ``SaltClientError`` re-raised from ``compile_pillar`` after a
-                # ``cluster_retry`` deferral wraps the original
-                # ``AuthenticationError`` whose message carries the
-                # cluster-not-ready sentinel (see
-                # ``salt.channel.client.CLUSTER_NOT_READY_SUFFIX``).  Suppress
-                # the noisy ERROR for that transient cluster-not-ready case —
-                # the syndic connect loop retries on its own.  Any other
-                # ``SaltClientError`` keeps the existing ERROR path.  Mirrors
-                # the demotion applied in ``MinionManager._connect_minion``.
-                cause = exc.__cause__
-                if (
-                    cause is not None
-                    and salt.channel.client._is_cluster_not_ready_message(
-                        getattr(cause, "message", None)
-                    )
-                ):
-                    log.info(
-                        "Syndic master %s is still catching up (cluster "
-                        "not ready); retrying in %ss",
-                        opts["master"],
-                        auth_wait,
-                    )
-                else:
-                    log.error(
-                        "Error while bringing up syndic for multi-syndic. Is the "
-                        "master at %s responding?",
-                        opts["master"],
-                    )
-                last = time.time()
-                if auth_wait < self.max_auth_wait:
-                    auth_wait += self.auth_wait
-                await asyncio.sleep(auth_wait)  # TODO: log?
-            except (KeyboardInterrupt, SystemExit):  # pylint: disable=try-except-raise
-                raise
-            except Exception:  # pylint: disable=broad-except
-                failed = True
-                log.critical(
-                    "Unexpected error while connecting to %s",
-                    opts["master"],
-                    exc_info=True,
-                )
-
-        return syndic
-
-    def _mark_master_dead(self, master):
-        """
-        Mark a master as dead. This will start the sign-in routine
-        """
-        # if its connected, mark it dead
-        if self._syndics[master].done():
-            syndic = self._syndics[master].result()  # pylint: disable=no-member
-            # reconnect() is a coroutine; schedule it so callers can use the
-            # stored value like a Future (done()/exception()/result()).
-            self._syndics[master] = self.io_loop.create_task(syndic.reconnect())
-        else:
-            # TODO: debug?
-            log.info(
-                "Attempting to mark %s as dead, although it is already marked dead",
-                master,
-            )
-
-    def _call_syndic(self, func, args=(), kwargs=None, master_id=None):
-        """
-        Wrapper to call a given func on a syndic, best effort to get the one you asked for
-        """
-        if kwargs is None:
-            kwargs = {}
-        successful = False
-        # Call for each master
-        for master, syndic_future in self.iter_master_options(master_id):
-            if not syndic_future.done() or syndic_future.exception():
-                log.error(
-                    "Unable to call %s on %s, that syndic is not connected",
-                    func,
-                    master,
-                )
-                continue
-
-            try:
-                getattr(syndic_future.result(), func)(*args, **kwargs)
-                successful = True
-            except SaltClientError:
-                log.error("Unable to call %s on %s, trying another...", func, master)
-                self._mark_master_dead(master)
-        if not successful:
-            log.critical("Unable to call %s on any masters!", func)
-
-    def _return_pub_syndic(self, values, master_id=None):
-        """
-        Wrapper to call the '_return_pub_multi' a syndic, best effort to get the one you asked for
-        """
-        func = "_return_pub_multi"
-        for master, syndic_future in self.iter_master_options(master_id):
-            if not syndic_future.done() or syndic_future.exception():
-                log.error(
-                    "Unable to call %s on %s, that syndic is not connected",
-                    func,
-                    master,
-                )
-                continue
-
-            future, data = self.pub_futures.get(master, (None, None))
-            if future is not None:
-                if not future.done():
-                    if master == master_id:
-                        # Targeted master previous send not done yet, call again later
-                        return False
-                    else:
-                        # Fallback master is busy, try the next one
-                        continue
-                elif future.exception():
-                    # Previous execution on this master returned an error
-                    log.error(
-                        "Unable to call %s on %s, trying another...", func, master
-                    )
-                    self._mark_master_dead(master)
-                    del self.pub_futures[master]
-                    self.tries[master] += 1
-                    if self.tries[master] < self.opts.get("syndic_retries", 3):
-                        # Add not sent data to the delayed list and try the next master
-                        self.delayed.extend(data)
-                    else:
-                        self.tries = collections.defaultdict(int)
-                        return True
-                    continue
-                else:
-                    self.tries = collections.defaultdict(int)
-            # _return_pub_multi(sync=True) blocks and returns the reply (or ""
-            # on timeout), not a Future. Wrap the outcome in a completed Future
-            # so the retry handling above can inspect it on the next call.
-            future = asyncio.Future()
-            try:
-                ret = getattr(syndic_future.result(), func)(
-                    values,
-                    "_syndic_return",
-                    timeout=self._return_retry_timer(),
-                    sync=True,
-                )
-            except Exception as exc:  # pylint: disable=broad-except
-                future.set_exception(exc)
-            else:
-                if isinstance(ret, str) and not ret:
-                    future.set_exception(
-                        SaltReqTimeoutError(f"Timed out returning data to {master}")
-                    )
-                else:
-                    future.set_result(ret)
-            self.pub_futures[master] = (future, values)
-            return True
-        # Loop done and didn't exit: wasn't sent, try again later
-        return False
-
-    def iter_master_options(self, master_id=None):
-        """
-        Iterate (in order) over your options for master
-        """
-        masters = list(self._syndics.keys())
-        if self.opts["syndic_failover"] == "random":
-            random.shuffle(masters)
-        if master_id not in self._syndics:
-            master_id = masters.pop(0)
-        else:
-            masters.remove(master_id)
-
-        while True:
-            yield master_id, self._syndics[master_id]
-            if not masters:
-                break
-            master_id = masters.pop(0)
-
-    def _reset_event_aggregation(self):
-        self.job_rets = {}
-        self.raw_events = []
-
-    def reconnect_event_bus(self, something):
-        self.local.event.set_event_handler(self._process_event)
-
-    # Syndic Tune In
-    def tune_in(self):
-        """
-        Lock onto the publisher. This is the main event loop for the syndic
-        """
-        self._spawn_syndics()
-        # Instantiate the local client
-        self.local = salt.client.get_local_client(
-            self.opts["_minion_conf_file"], io_loop=self.io_loop
-        )
-        self.local.event.subscribe("")
-
-        log.debug("SyndicManager '%s' trying to tune in", self.opts["id"])
-
-        # register the event sub to the poller
-        self.job_rets = {}
-        self.raw_events = []
-        self._reset_event_aggregation()
-
-        self.local.event.set_event_handler(self._process_event)
-
-        # forward events every syndic_event_forward_timeout
-        self.forward_events = tornado.ioloop.PeriodicCallback(
-            self._forward_events,
-            self.opts["syndic_event_forward_timeout"] * 1000,
-        )
-        self.forward_events.start()
-
-        # Make sure to gracefully handle SIGUSR1
-        enable_sigusr1_handler()
-
-        try:
-            self.io_loop.run_forever()
-        except (KeyboardInterrupt, SystemExit):
-            pass
-        finally:
-            if not self.io_loop.is_closed():
-                self.io_loop.close()
-
-    async def _process_event(self, raw):
-        # TODO: cleanup: Move down into event class
-        mtag, data = self.local.event.unpack(raw)
-        log.trace("Got event %s", mtag)  # pylint: disable=no-member
-        job_event = False
-        return_event = True
-
-        tag_parts = mtag.split("/")
-        if (
-            len(tag_parts) >= 4
-            and tag_parts[1] == "job"
-            and salt.utils.jid.is_jid(tag_parts[2])
-        ):
-            job_event = True
-
-        # Only skip forwarding job RETURN events with matching master_id
-        # We must still forward /new events with minion lists so the master
-        # of masters knows which minions to expect returns from
-        if (
-            job_event
-            and tag_parts[3] == "ret"
-            and self.syndic_mode == "cluster"
-            and data.get("master_id", 0) == self.opts.get("master_id", 1)
-        ):
-            return_event = False
-
-        if job_event and tag_parts[3] == "ret" and "return" in data:
-            if "jid" not in data:
-                # Not a job return
-                return
-            if not return_event:
-                log.debug("Return received with matching master_id, not forwarding")
-                return
-
-            master = data.get("master_id")
-            jdict = self.job_rets.setdefault(master, {}).setdefault(mtag, {})
-            if not jdict:
-                jdict["__fun__"] = data.get("fun")
-                jdict["__jid__"] = data["jid"]
-                jdict["__load__"] = {}
-                fstr = "{}.get_load".format(self.opts["master_job_cache"])
-                # Only need to forward each load once. Don't hit the disk
-                # for every minion return!
-                if data["jid"] not in self.jid_forward_cache:
-                    jdict["__load__"].update(self.mminion.returners[fstr](data["jid"]))
-                    self.jid_forward_cache.add(data["jid"])
-                    if (
-                        len(self.jid_forward_cache)
-                        > self.opts["syndic_jid_forward_cache_hwm"]
-                    ):
-                        # Pop the oldest jid from the cache
-                        tmp = sorted(list(self.jid_forward_cache))
-                        tmp.pop(0)
-                        self.jid_forward_cache = set(tmp)
-            if master is not None:
-                # __'s to make sure it doesn't print out on the master cli
-                jdict["__master_id__"] = master
-            ret = {}
-            for key in "return", "retcode", "success", "fun_args":
-                if key in data:
-                    ret[key] = data[key]
-            jdict[data["id"]] = ret
-        else:
-            # TODO: config to forward these? If so we'll have to keep track of who
-            # has seen them
-            # if we are the top level masters-- don't forward all the minion events
-
-            if (
-                self.syndic_mode == "sync"
-                # Even in cluster mode we need to forward the raw event with the minions
-                # list to determine which minions we expect to return on the master of masters.
-                or (return_event and job_event and "minions" in data)
-            ):
-                # Add generic event aggregation here
-                if "retcode" not in data:
-                    self.raw_events.append({"data": data, "tag": mtag})
-
-    def _forward_events(self):
-        log.trace("Forwarding events")  # pylint: disable=no-member
-        if self.raw_events:
-            events = self.raw_events
-            self.raw_events = []
-            self._call_syndic(
-                "_fire_master",
-                kwargs={
-                    "events": events,
-                    "pretag": tagify(self.opts["id"], base="syndic"),
-                    "timeout": self._return_retry_timer(),
-                },
-            )
-        if self.delayed:
-            res = self._return_pub_syndic(self.delayed)
-            if res:
-                self.delayed = []
-        for master in list(self.job_rets.keys()):
-            values = list(self.job_rets[master].values())
-            res = self._return_pub_syndic(values, master_id=master)
-            if res:
-                del self.job_rets[master]
-
-    def destroy(self):
-        if self._closing is True:
-            return
-        self._closing = True
-        if self.local is not None:
-            self.local.destroy()
-            self.local = None
-        if hasattr(self, "mminion") and self.mminion is not None:
-            self.mminion.destroy()
-            self.mminion = None
-        # Same rationale as ``Minion.destroy`` / ``MinionManager.destroy``
-        # for the background-task cleanup; see #70748.
-        bg = getattr(self, "_background_tasks", None)
-        if bg:
-            for task in list(bg):
-                if not task.done():
-                    try:
-                        task.cancel()
-                    except RuntimeError:
-                        coro = getattr(task, "get_coro", lambda: None)()
-                        if coro is not None:
-                            try:
-                                coro.close()
-                            except Exception:  # pylint: disable=broad-except
-                                pass
-            bg.clear()
-
-
-class ProxyMinionManager(MinionManager):
-    """
-    Create the multi-minion interface but for proxy minions
-    """
-
-    def _create_minion_object(
-        self,
-        opts,
-        timeout,
-        safe,
-        io_loop=None,
-        loaded_base_name=None,
-        jid_queue=None,
-        load_grains=True,
-    ):
-        """
-        Helper function to return the correct type of object
-        """
-        return ProxyMinion(
-            opts,
-            timeout,
-            safe,
-            io_loop=io_loop,
-            loaded_base_name=loaded_base_name,
-            jid_queue=jid_queue,
-            load_grains=True,
-        )
-
-
-def proxy_load_failure_message(proxy_loader, fq_proxyname):
-    """
-    Build the error message a proxy minion should abort with when its
-    proxymodule's ``init`` and/or ``shutdown`` are unavailable.
-
-    Historically all three call sites (``salt.metaproxy.proxy``,
-    ``salt.metaproxy.deltaproxy`` and ``salt.minion.ProxyMinion``) emitted
-    a single hard-coded sentence — "Proxymodule X is missing an init() or
-    a shutdown() or both" — regardless of *why* those functions weren't
-    in the loader. In practice that wording is wrong far more often than
-    it is right: a missing dependency, an ``ImportError`` while loading
-    the proxymodule, or any ``__virtual__()`` returning ``False`` all
-    surface the same misleading message even though the module itself
-    defines both functions.
-
-    This helper inspects the proxy ``LazyLoader`` and distinguishes the
-    two situations:
-
-    * If the proxymodule itself never loaded (it is in the loader's
-      ``missing_modules``), surface the underlying reason via
-      :meth:`LazyLoader.missing_fun_string` so the operator can see the
-      real cause (e.g. a failed ``__virtual__`` or import error).
-    * Otherwise keep the historical "missing an init() or a shutdown()"
-      wording — that case really does indicate a malformed proxymodule.
-
-    Both branches end with the same "Salt-proxy aborted." suffix that
-    callers and external log scrapers may rely on.
-    """
-    proxy_init_func_name = f"{fq_proxyname}.init"
-    if fq_proxyname not in proxy_loader.loaded_modules:
-        reason = proxy_loader.missing_fun_string(proxy_init_func_name)
-        return (
-            f"Proxymodule {fq_proxyname} could not be loaded: {reason}. "
-            "Salt-proxy aborted."
-        )
-    return (
-        f"Proxymodule {fq_proxyname} is missing an init() or a shutdown() "
-        "or both. Check your proxymodule.  Salt-proxy aborted."
-    )
-
-
-def _metaproxy_call(opts, fn_name):
-    loaded_base_name = "{}.{}".format(opts["id"], salt.loader.lazy.LOADED_BASE_NAME)
-    metaproxy = salt.loader.metaproxy(opts, loaded_base_name=loaded_base_name)
-    try:
-        metaproxy_name = opts["metaproxy"]
-    except KeyError:
-        metaproxy_name = "proxy"
-        log.debug(
-            "No metaproxy key found in opts for id %s. Defaulting to standard proxy"
-            " minion",
-            opts["id"],
-        )
-
-    metaproxy_fn = metaproxy_name + "." + fn_name
-    return metaproxy[metaproxy_fn]
-
-
-class ProxyMinion(Minion):
-    """
-    This class instantiates a 'proxy' minion--a minion that does not manipulate
-    the host it runs on, but instead manipulates a device that cannot run a minion.
-    """
-
-    # TODO: better name...
-    async def _post_master_init(self, master):
-        """
-        Function to finish init after connecting to a master
-
-        This is primarily loading modules, pillars, etc. (since they need
-        to know which master they connected to)
-
-        If this function is changed, please check Minion._post_master_init
-        to see if those changes need to be propagated.
-
-        ProxyMinions need a significantly different post master setup,
-        which is why the differences are not factored out into separate helper
-        functions.
-        """
-        mp_call = _metaproxy_call(self.opts, "post_master_init")
-        await mp_call(self, master)
-
-    async def subproxy_post_master_init(self, minion_id, uid):
-        """
-        Function to finish init for the sub proxies
-
-        :rtype : None
-        """
-        mp_call = _metaproxy_call(self.opts, "subproxy_post_master_init")
-        await mp_call(self, minion_id, uid)
-
-    def tune_in(self, start=True):
-        """
-        Lock onto the publisher. This is the main event loop for the minion
-        :rtype : None
-        """
-        mp_call = _metaproxy_call(self.opts, "tune_in")
-        return mp_call(self, start)
-
-    def destroy(self):
-        """
-        Tear down the proxy minion.
-
-        A deltaproxy holds its sub-proxies in ``deltaproxy_objs``, and each of
-        them owns its own ``req_channel``, schedule, beacons and periodic
-        callbacks.  Nothing used to tear those down, so every stop or restart
-        abandoned them.  Destroy the sub-proxies first, then this minion.
-        """
-        subproxies = getattr(self, "deltaproxy_objs", None) or {}
-        for minion_id, _minion in list(subproxies.items()):
-            try:
-                _minion.destroy()
-            except Exception:  # pylint: disable=broad-except
-                log.warning(
-                    "Unable to tear down sub proxy %s", minion_id, exc_info=True
-                )
-        if subproxies:
-            subproxies.clear()
-        super().destroy()
-
-    def _target_load(self, load):
-        """
-        Verify that the publication is valid and applies to this minion
-        """
-        mp_call = _metaproxy_call(self.opts, "target_load")
-        return mp_call(self, load)
-
-    async def _handle_payload(self, payload):
-        mp_call = _metaproxy_call(self.opts, "handle_payload")
-        return await mp_call(self, payload)
-
-    async def _handle_decoded_payload(self, data):
-        mp_call = _metaproxy_call(self.opts, "handle_decoded_payload")
-        return await mp_call(self, data)
-
-    @classmethod
-    def _target(cls, minion_instance, opts, data, connected, creds_map):
-
-        mp_call = _metaproxy_call(opts, "target")
-        return mp_call(cls, minion_instance, opts, data, connected, creds_map)
-
-    @classmethod
-    def _thread_return(cls, minion_instance, opts, data):
-        mp_call = _metaproxy_call(opts, "thread_return")
-        return mp_call(cls, minion_instance, opts, data)
-
-    @classmethod
-    def _thread_multi_return(cls, minion_instance, opts, data):
-        mp_call = _metaproxy_call(opts, "thread_multi_return")
-        return mp_call(cls, minion_instance, opts, data)
-
-
-class SProxyMinion(SMinion):
-    """
-    Create an object that has loaded all of the minion module functions,
-    grains, modules, returners etc.  The SProxyMinion allows developers to
-    generate all of the salt minion functions and present them with these
-    functions for general use.
-    """
-
-    def gen_modules(self, initial_load=False, context=None):
-        """
-        Tell the minion to reload the execution modules
-
-        CLI Example:
-
-        .. code-block:: bash
-
-            salt '*' sys.reload_modules
-        """
-        # need sync of custom grains as may be used in pillar compilation
-        salt.utils.extmods.sync(self.opts, "grains")
-        new_grains = salt.loader.grains(self.opts)
-        self.opts.mutate_key("grains", new_grains)
-        pillar = salt.pillar.get_pillar(
-            self.opts,
-            self.opts["grains"],
-            self.opts["id"],
-            saltenv=self.opts["saltenv"],
-            pillarenv=self.opts.get("pillarenv"),
-        )
-        try:
-            new_pillar = pillar.compile_pillar()
-        finally:
-            pillar.destroy()
-        self.opts.mutate_key("pillar", new_pillar)
-
-        if "proxy" not in self.opts["pillar"] and "proxy" not in self.opts:
-            errmsg = (
-                'No "proxy" configuration key found in pillar or opts '
-                "dictionaries for id {id}. Check your pillar/options "
-                "configuration and contents. Salt-proxy aborted.".format(
-                    id=self.opts["id"]
-                )
-            )
-            log.error(errmsg)
-            self._running = False
-            raise SaltSystemExit(code=salt.defaults.exitcodes.EX_GENERIC, msg=errmsg)
-
-        if "proxy" not in self.opts:
-            self.opts["proxy"] = self.opts["pillar"]["proxy"]
-
-        # Then load the proxy module
-        self.proxy = salt.loader.proxy(self.opts)
-
-        self.utils = salt.loader.utils(self.opts, proxy=self.proxy, context=context)
-
-        self.functions = salt.loader.minion_mods(
-            self.opts, utils=self.utils, notify=False, proxy=self.proxy, context=context
-        )
-        self.returners = salt.loader.returners(
-            self.opts, functions=self.functions, proxy=self.proxy, context=context
-        )
-        self.matchers = salt.loader.matchers(self.opts)
-        self.functions["sys.reload_modules"] = self.gen_modules
-        self.executors = salt.loader.executors(
-            self.opts,
-            functions=self.functions,
-            proxy=self.proxy,
-            context=context,
-        )
-
-        fq_proxyname = self.opts["proxy"]["proxytype"]
-
-        # we can then sync any proxymodules down from the master
-        # we do a sync_all here in case proxy code was installed by
-        # SPM or was manually placed in /srv/salt/_modules etc.
-        self.functions["saltutil.sync_all"](saltenv=self.opts["saltenv"])
-
-        self.functions.pack["__proxy__"] = self.proxy
-        self.proxy.pack["__salt__"] = self.functions
-        self.proxy.pack["__ret__"] = self.returners
-        self.proxy.pack["__pillar__"] = self.opts["pillar"]
-
-        # Reload utils as well (chicken and egg, __utils__ needs __proxy__ and __proxy__ needs __utils__
-        self.utils = salt.loader.utils(self.opts, proxy=self.proxy, context=context)
-        self.proxy.pack["__utils__"] = self.utils
-
-        # Reload all modules so all dunder variables are injected
-        self.proxy.reload_modules()
-
-        if (
-            f"{fq_proxyname}.init" not in self.proxy
-            or f"{fq_proxyname}.shutdown" not in self.proxy
-        ):
-            errmsg = proxy_load_failure_message(self.proxy, fq_proxyname)
-            log.error(errmsg)
-            self._running = False
-            raise SaltSystemExit(code=salt.defaults.exitcodes.EX_GENERIC, msg=errmsg)
-
-        self.module_executors = self.proxy.get(
-            f"{fq_proxyname}.module_executors", lambda: []
-        )()
-        proxy_init_fn = self.proxy[fq_proxyname + ".init"]
-        proxy_init_fn(self.opts)
-
-        new_grains = salt.loader.grains(self.opts, proxy=self.proxy)
-        self.opts.mutate_key("grains", new_grains)
-
-        #  Sync the grains here so the proxy can communicate them to the master
-        self.functions["saltutil.sync_grains"](saltenv="base")
-        self.grains_cache = self.opts["grains"]
-        self.ready = True
-
-
 # Expose the resource targeting helpers on MinionBase so SMinion (used by
 # salt-call) can dispatch to resources via the same logic the full Minion
 # uses for master-driven jobs. The methods only depend on self.opts /

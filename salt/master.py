@@ -8,7 +8,6 @@ import binascii
 import collections
 import concurrent.futures
 import contextvars
-import copy
 import ctypes
 import functools
 import hashlib
@@ -29,11 +28,8 @@ import salt.auth
 import salt.cache
 import salt.channel.server
 import salt.client
-import salt.client.ssh.client
 import salt.cluster
 import salt.cluster.healthchecks
-import salt.cluster.ring_membership
-import salt.config.topology
 import salt.crypt
 import salt.daemons.masterapi
 import salt.defaults.exitcodes
@@ -55,7 +51,6 @@ import salt.utils.cache
 import salt.utils.ctx
 import salt.utils.event
 import salt.utils.files
-import salt.utils.gitfs
 import salt.utils.gzip_util
 import salt.utils.jid
 import salt.utils.job
@@ -66,7 +61,6 @@ import salt.utils.platform
 import salt.utils.process
 import salt.utils.resource_registry
 import salt.utils.schedule
-import salt.utils.ssdp
 import salt.utils.stringutils
 import salt.utils.tracing
 import salt.utils.user
@@ -93,41 +87,6 @@ except ImportError:
     HAS_RESOURCE = False
 
 log = logging.getLogger(__name__)
-
-
-def _topology_cluster_id_for_auth(opts):
-    """
-    Return the topology ``cluster_id`` string to publish in the auth
-    response, or ``""`` when the grain should not be pushed.
-
-    Gated on ``topology_enabled`` + ``topology_push_cluster_grain``
-    (the latter defaults to True per RFC).  The topology ``cluster_id``
-    comes from ``topology.conf`` --- it is deliberately distinct from
-    the 3008.x ``cluster_id`` master-cluster primitive, so we go
-    through :func:`salt.config.topology.load_topology_config`.
-
-    Cached per-opts after first call to avoid re-parsing topology.conf
-    on every minion auth.
-    """
-    if not opts.get("topology_enabled"):
-        return ""
-    if not opts.get("topology_push_cluster_grain", True):
-        return ""
-    cached = opts.get("_topology_cluster_id_cache")
-    if cached is not None:
-        return cached
-    try:
-        cfg = salt.config.topology.load_topology_config(opts)
-    except Exception:  # pylint: disable=broad-except
-        log.debug(
-            "topology.conf unreadable during auth; skipping master_cluster_id grain",
-            exc_info=True,
-        )
-        opts["_topology_cluster_id_cache"] = ""
-        return ""
-    cluster_id = cfg.cluster_id if cfg.enabled else ""
-    opts["_topology_cluster_id_cache"] = cluster_id
-    return cluster_id
 
 
 class _ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
@@ -300,7 +259,7 @@ class SMaster:
 
     @classmethod
     def rotate_secrets(
-        cls, opts=None, event=None, use_lock=True, owner=False, publisher=None
+        cls, opts=None, event=None, use_lock=True, owner=False
     ):
         if opts is None:
             opts = {}
@@ -321,9 +280,6 @@ class SMaster:
                 if "serial" in secret_map:
                     secret_map["serial"].value = 0
 
-            if publisher:
-                publisher.send_aes_key_event()
-
             if event:
                 event.fire_event({f"rotate_{secret_key}_key": True}, tag="key")
 
@@ -332,136 +288,7 @@ class SMaster:
             log.debug("Pinging all connected minions due to key rotation")
             salt.utils.master.ping_all_connected_minions(opts)
 
-    @classmethod
-    def rotate_cluster_secret(
-        cls, opts=None, event=None, use_lock=True, owner=False, publisher=None
-    ):
-        log.debug("Rotating cluster AES key")
-        if opts is None:
-            opts = {}
-
-        if use_lock:
-            with cls.secrets["cluster_aes"]["secret"].get_lock():
-                cls.secrets["cluster_aes"]["secret"].value = (
-                    salt.utils.stringutils.to_bytes(
-                        cls.secrets["cluster_aes"]["reload"](remove=owner)
-                    )
-                )
-        else:
-            cls.secrets["cluster_aes"]["secret"].value = (
-                salt.utils.stringutils.to_bytes(
-                    cls.secrets["cluster_aes"]["reload"](remove=owner)
-                )
-            )
-
-        # Invalidate every pending replication queue: queued events are
-        # pre-encrypted with the previous ``cluster_aes`` and will fail
-        # to decrypt on every peer after the rotation.  Forwarding them
-        # would produce ``Failed to decrypt`` spam plus silent-loss on
-        # the receiver side.  See reviewer I-1 in
-        # ``agents/reports/followup-bootstrap-race-reviewer.md``.
-        try:
-            import salt.cache._cluster_replicator as _crep
-
-            _crep.drop_all_pending(reason="cluster_aes rotation")
-        except Exception:  # pylint: disable=broad-except
-            log.exception(
-                "cluster-cache-replication: failed to drop pending queues "
-                "after rotate_cluster_secret"
-            )
-
-        if event:
-            # When this master owns the rotation, carry the freshly-generated
-            # key encrypted per-peer so cluster members running with
-            # ``cluster_isolated_filesystem: True`` can install the new key
-            # locally.  Without this, peers only re-read their own untouched
-            # ``cluster_pki_dir/.aes`` and keep the previous key, causing the
-            # cluster to diverge (saltstack/salt#70543).  The shared-filesystem
-            # case is a no-op: the peer still receives the event and will
-            # overwrite its (already-correct) local file with the same bytes.
-            payload = {"rotate_cluster_aes_key": True}
-            if owner and opts.get("cluster_id"):
-                payload["peers"] = cls._build_rotate_peer_payload(opts)
-            event.fire_event(payload, tag="rotate_cluster_aes_key")
-
-        if publisher:
-            publisher.send_aes_key_event()
-
-        if opts.get("ping_on_rotate"):
-            # Ping all minions to get them to pick up the new key
-            log.debug("Pinging all connected minions due to key rotation")
-            salt.utils.master.ping_all_connected_minions(opts)
-
-    @classmethod
-    def _build_rotate_peer_payload(cls, opts):
-        """
-        Build a ``{peer_id: encrypted_new_key}`` dict for the rotation event.
-
-        Each peer's pub key is loaded from
-        ``cluster_pki_dir/peers/<peer_id>.pub`` and used to RSA-encrypt the
-        freshly-generated cluster AES key.  Peers decrypt their own entry with
-        their private ``master.pem`` and persist the key to their local
-        ``.aes`` so isolated-filesystem clusters converge after a rotation.
-        """
-        peers = {}
-        new_key = cls.secrets["cluster_aes"]["secret"].value
-        if isinstance(new_key, str):
-            new_key = new_key.encode()
-        cluster_pki = pathlib.Path(opts["cluster_pki_dir"])
-        algorithm = opts.get("cluster_encryption_algorithm", "OAEP-SHA1")
-        for peer in opts.get("cluster_peers") or []:
-            peer_pub = cluster_pki / "peers" / f"{peer}.pub"
-            if not peer_pub.exists():
-                log.warning(
-                    "cluster rotate: peer pub key %s missing; peer %s will "
-                    "miss this rotation",
-                    peer_pub,
-                    peer,
-                )
-                continue
-            try:
-                pub = salt.crypt.PublicKey.from_file(peer_pub)
-                peers[peer] = pub.encrypt(new_key, algorithm=algorithm)
-            except Exception:  # pylint: disable=broad-except
-                log.exception(
-                    "cluster rotate: failed to encrypt new key for peer %s",
-                    peer,
-                )
-        return peers
-
     def populate_secrets(self):
-        if self.opts["cluster_id"]:
-            # Gate that request workers check before serving minion/CLI traffic.
-            # Cleared on start; set by RaftService once this node is a committed
-            # voter.  Only allocated when the master is actually in a Raft
-            # cluster: a topology-only master (``cluster_id`` set,
-            # ``cluster_peers`` empty) short-circuits
-            # ``should_serve_requests`` to True without consulting the Event
-            # (see ``salt/channel/server.py:85-98``), so the Event is dead
-            # code there -- and worse, embedding a ``multiprocessing.Event``
-            # in ``SMaster.secrets`` makes it unpickleable through
-            # ``MWorker.__getstate__`` on Windows ``multiprocessing.spawn``
-            # (SemLock handle isn't duplicated via plain pickle, only via
-            # ``Process(args=...)``), which crashes every spawned MWorker
-            # with exit 1 before logging is initialised.
-            if self.opts.get("cluster_peers"):
-                SMaster.secrets["cluster_ready"] = {
-                    "event": multiprocessing.Event(),
-                }
-            # Setup the secrets here because the PubServerChannel may need
-            # them as well.
-            SMaster.secrets["cluster_aes"] = {
-                "secret": multiprocessing.Array(
-                    ctypes.c_char,
-                    salt.utils.stringutils.to_bytes(self.read_or_generate_key()),
-                ),
-                "serial": multiprocessing.Value(
-                    ctypes.c_longlong,
-                    lock=False,  # We'll use the lock from 'secret'
-                ),
-                "reload": self.read_or_generate_key,
-            }
-
         self.secrets["aes"] = {
             "secret": multiprocessing.Array(
                 ctypes.c_char,
@@ -488,18 +315,13 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         :param dict opts: The salt options
         """
         self.master_secrets = kwargs.pop("master_secrets", None)
-        self.ipc_publisher = kwargs.pop("ipc_publisher", None)
         super().__init__(**kwargs)
         self.opts = opts
         # How often do we perform the maintenance tasks
         self.loop_interval = int(self.opts["loop_interval"])
         # A serializer for general maint operations
         self.restart_interval = int(self.opts["maintenance_interval"])
-        # Initializes pki_dir with the correct option for clustered environments
-        if "cluster_id" in self.opts and self.opts["cluster_id"]:
-            self.pki_dir = self.opts["cluster_pki_dir"]
-        else:
-            self.pki_dir = self.opts.get("pki_dir", "")
+        self.pki_dir = self.opts.get("pki_dir", "")
         # Long-lived helpers used by ``run()`` — populated in
         # ``_post_fork_init`` (the leak-fix path that caches them across
         # iterations).  Pre-init to ``None`` so attribute access in
@@ -542,7 +364,6 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
             self.opts, self.opts["sock_dir"], listen=False
         )
         # Init any values needed by the git ext pillar
-        self.git_pillar = salt.daemons.masterapi.init_git_pillar(self.opts)
 
         if self.opts["maintenance_niceness"] and not salt.utils.platform.is_windows():
             log.info(
@@ -581,11 +402,8 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         # git_update_interval
         last = None
 
-        # update git_pillar on first loop
-        last_git_pillar_update = 0
         now = int(time.time())
 
-        git_pillar_update_interval = self.opts.get("git_pillar_update_interval", 0)
         # Load the presence data from the cache on disk so a Maintenance process
         # restart does not cause spurious "new" presence events for already-connected
         # minions.
@@ -609,9 +427,6 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
                 )
                 salt.daemons.masterapi.clean_pub_auth(self.opts)
                 salt.utils.master.clean_proc_dir(self.opts)
-            if not last or (now - last_git_pillar_update) >= git_pillar_update_interval:
-                last_git_pillar_update = now
-                self.handle_git_pillar()
             self.handle_schedule()
             self.handle_key_cache()
             self.handle_presence(old_present)
@@ -700,58 +515,8 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         except OSError:
             pass
 
-        # There is no need to check key against publish_session if we're
-        # already rotating.
-        rotate_via_publish_session = False
-        if not to_rotate and self.opts.get("publish_session"):
-            if self.opts.get("cluster_id", None):
-                keyfile = os.path.join(self.opts["cluster_pki_dir"], ".aes")
-                try:
-                    stats = os.stat(keyfile)
-                except OSError as exc:
-                    log.error("Unexpected condition while reading keyfile %s", exc)
-                    return
-                if now - stats.st_mtime >= self.opts["publish_session"]:
-                    salt.crypt.dropfile(
-                        self.opts["cachedir"], self.opts["user"], self.opts["id"]
-                    )
-                    # There is currently no concept of a leader in a master
-                    # cluster. Let's fake it till we make it with a little
-                    # waiting period.
-                    time.sleep(drop_file_wait)
-                    to_rotate = (
-                        salt.crypt.read_dropfile(self.opts["cachedir"])
-                        == self.opts["id"]
-                    )
-                    rotate_via_publish_session = to_rotate
-
         if to_rotate:
-            if self.opts.get("cluster_id", None):
-                SMaster.rotate_cluster_secret(
-                    self.opts, self.event, owner=True, publisher=self.ipc_publisher
-                )
-            else:
-                SMaster.rotate_secrets(self.opts, self.event, owner=True)
-            # The ``publish_session`` branch above creates ``.dfn`` to pick a
-            # leader-ish rotator but never removed it on completion.  The
-            # first branch of the next maintenance tick then sees the stale
-            # dropfile and rotates again — double rotation per
-            # ``publish_session`` tick (saltstack/salt#70543).
-            if rotate_via_publish_session:
-                try:
-                    os.remove(dfn)
-                except OSError:
-                    pass
-
-    def handle_git_pillar(self):
-        """
-        Update git pillar
-        """
-        try:
-            for pillar in self.git_pillar:
-                pillar.fetch_remotes()
-        except Exception as exc:  # pylint: disable=broad-except
-            log.error("Exception caught while updating git_pillar", exc_info=True)
+            SMaster.rotate_secrets(self.opts, self.event, owner=True)
 
     def handle_schedule(self):
         """
@@ -1105,66 +870,6 @@ class Master(SMaster):
         if not self.opts["fileserver_backend"]:
             errors.append("No fileserver backends are configured")
 
-        if self.opts.get("git_pillar_verify_config", True):
-            try:
-                git_pillars = [
-                    x
-                    for x in self.opts.get("ext_pillar", [])
-                    if "git" in x and not isinstance(x["git"], str)
-                ]
-            except TypeError:
-                git_pillars = []
-                critical_errors.append(
-                    "Invalid ext_pillar configuration. It is likely that the "
-                    "external pillar type was not specified for one or more "
-                    "external pillars."
-                )
-            if git_pillars:
-                try:
-                    new_opts = copy.deepcopy(self.opts)
-                    import salt.pillar.git_pillar
-
-                    for repo in git_pillars:
-                        new_opts["ext_pillar"] = [repo]
-                        try:
-                            git_pillar = salt.utils.gitfs.GitPillar(
-                                new_opts,
-                                repo["git"],
-                            )
-                        except salt.exceptions.FileserverConfigError as exc:
-                            critical_errors.append(exc.strerror)
-                finally:
-                    del new_opts
-
-        if (
-            self.opts.get("cluster_id")
-            and not self.opts.get("cluster_peers")
-            and not self.opts.get("topology_enabled")
-        ):
-            critical_errors.append(
-                "cluster_id is set but cluster_peers is empty and "
-                "topology_enabled is False.  cluster_id identifies this "
-                "master either as a 3008.x master-cluster peer (requires "
-                "cluster_peers) or as a topology-graph node (requires "
-                "topology_enabled)."
-            )
-
-        # Topology + syndic coexistence note (RFC "Syndic deprecation plan"):
-        # running both on the same master is permitted during the deprecation
-        # window but discouraged.  ``syndic_master`` has a sentinel default
-        # of ``"masterofmasters"`` meaning "unconfigured", so only log when
-        # the operator has set it to something else.
-        syndic_master = self.opts.get("syndic_master")
-        syndic_configured = syndic_master and syndic_master != "masterofmasters"
-        if self.opts.get("topology_enabled") and syndic_configured:
-            log.info(
-                "Master is configured with BOTH topology_enabled=True and "
-                "syndic_master=%r. This coexistence is permitted during the "
-                "syndic deprecation window; topology is the recommended "
-                "replacement. See the master-topology RFC.",
-                syndic_master,
-            )
-
         if errors or critical_errors:
             for error in errors:
                 log.error(error)
@@ -1172,20 +877,6 @@ class Master(SMaster):
                 log.critical(error)
             log.critical("Master failed pre flight checks, exiting\n")
             sys.exit(salt.defaults.exitcodes.EX_GENERIC)
-
-    def read_or_generate_key(self, remove=False, fs_wait=0.1):
-        """
-        Used to manage a cluster aes session key file.
-        """
-        path = os.path.join(self.opts["cluster_pki_dir"], ".aes")
-        if remove:
-            os.remove(path)
-        key = salt.crypt.Crypticle.read_key(path)
-        if key:
-            return key
-        salt.crypt.Crypticle.write_key(path)
-        time.sleep(fs_wait)
-        return salt.crypt.Crypticle.read_key(path)
 
     def start(self):
         """
@@ -1249,29 +940,6 @@ class Master(SMaster):
                     "IPC publish server did not start within 30 seconds. Something went wrong."
                 )
 
-            ipc_publisher.send_aes_key_event()
-
-            # If this master has no cluster private key yet, it has not
-            # completed a join handshake and needs to run the discover->join
-            # protocol so existing peers add it as a Raft learner.
-            #
-            # The designated founder (lowest node-id among
-            # ``{self} ∪ cluster_peers``) skips discover entirely — it
-            # bootstraps the cluster as the founding voter and waits for
-            # everyone else to join.  Letting it discover would race the
-            # founding-voter timer in ``_publish_daemon`` and risk turning
-            # the founder itself into a learner via an inbound join-reply,
-            # leaving the cluster with zero voters.
-            if self.opts.get("cluster_id") and self.opts.get("cluster_peers"):
-                node_id = salt.cluster.node_id(self.opts)
-                bootstrap_pool = sorted({node_id, *self.opts.get("cluster_peers", [])})
-                is_founder = bool(bootstrap_pool) and bootstrap_pool[0] == node_id
-                if not ipc_publisher._has_joined_cluster() and not is_founder:
-                    log.info("No cluster join sentinel — running cluster discover/join")
-                    join_event = multiprocessing.Event()
-                    ipc_publisher._discover_event = join_event
-                    ipc_publisher.discover_peers()
-
             pub_channels = []
             log.info("Creating master publisher process")
             for _, opts in iter_transport_opts(self.opts):
@@ -1283,26 +951,6 @@ class Master(SMaster):
                     )
                 pub_channels.append(chan)
 
-            self.process_manager.add_process(
-                EventMonitor,
-                args=[self.opts, ipc_publisher],
-                name="EventMonitor",
-            )
-
-            if self.opts.get("reactor"):
-                if isinstance(self.opts["engines"], list):
-                    rine = False
-                    for item in self.opts["engines"]:
-                        if "reactor" in item:
-                            rine = True
-                            break
-                    if not rine:
-                        self.opts["engines"].append({"reactor": {}})
-                else:
-                    if "reactor" not in self.opts["engines"]:
-                        log.info("Enabling the reactor engine")
-                        self.opts["engines"]["reactor"] = {}
-
             salt.engines.start_engines(self.opts, self.process_manager)
 
             # must be after channels
@@ -1312,7 +960,6 @@ class Master(SMaster):
                 args=(self.opts,),
                 kwargs={
                     "master_secrets": SMaster.secrets,
-                    "ipc_publisher": ipc_publisher,
                 },
                 name="Maintenance",
             )
@@ -1386,27 +1033,6 @@ class Master(SMaster):
                     name="ClientEventPublisher",
                 )
 
-            # Fire up SSDP discovery publisher
-            if self.opts["discovery"]:
-                if salt.utils.ssdp.SSDPDiscoveryServer.is_available():
-                    self.process_manager.add_process(
-                        salt.utils.ssdp.SSDPDiscoveryServer(
-                            port=self.opts["discovery"]["port"],
-                            listen_ip=self.opts["interface"],
-                            answer={
-                                "mapping": self.opts["discovery"].get("mapping", {})
-                            },
-                        ).run,
-                        name="SSDPDiscoveryServer",
-                    )
-                else:
-                    log.error("Unable to load SSDP: asynchronous IO is not available.")
-                    if sys.version_info.major == 2:
-                        log.error(
-                            'You are using Python 2, please install "trollius" module'
-                            " to enable SSDP discovery."
-                        )
-
         # Install the SIGINT/SIGTERM handlers if not done so far
         if signal.getsignal(signal.SIGINT) is signal.SIG_DFL:
             # No custom signal handling was added, install our own
@@ -1470,329 +1096,6 @@ class Master(SMaster):
         self.process_manager._handle_signals(signum, sigframe)
         time.sleep(1)
         sys.exit(0)
-
-
-class EventMonitor(salt.utils.process.SignalHandlingProcess):
-    """
-    Monitor the master event bus.
-
-     - Forward publish events to minion event publisher.
-     - Handle key rotate events.
-    """
-
-    def __init__(self, opts, ipc_publisher, channels=None, name="EventMonitor"):
-        super().__init__(name=name)
-        self.opts = opts
-        if channels is None:
-            channels = []
-        self.channels = channels
-        self.ipc_publisher = ipc_publisher
-
-    async def handle_event(self, package):
-        """
-        Event handler for publish forwarder
-        """
-        tag, data = salt.utils.event.SaltEvent.unpack(package)
-        if tag.startswith("salt/job") and tag.endswith("/publish"):
-            peer_id = data.pop("__peer_id", None)
-            if peer_id:
-                data.pop("_stamp", None)
-                log.debug(
-                    "Event monitor forward job to publish server: jid=%s",
-                    data.get("jid", "no jid"),
-                )
-                if not self.channels:
-                    for transport, opts in iter_transport_opts(self.opts):
-                        chan = salt.channel.server.PubServerChannel.factory(opts)
-                        self.channels.append(chan)
-                tasks = []
-                for chan in self.channels:
-                    tasks.append(asyncio.create_task(chan.publish(data)))
-                await asyncio.gather(*tasks)
-        elif tag.startswith("salt/job") and "/new" in tag:
-            # Cluster replication of job submissions: when a peer master
-            # publishes a new job, mirror its `minions` list into our
-            # local job cache so any CLI on this master can later look
-            # up the jid without sharing ``cachedir``.
-            #
-            # Multi-ring gating: ``owns_for(opts, "jobs", jid)``
-            # consults the cluster-log routing snapshot.  No routing
-            # entry == broadcast (today's behaviour, every master
-            # mirrors).  A route to a ring this master hosts defers
-            # to that ring's consistent hash; routed-to-a-ring-this-
-            # master-is-not-in returns False so non-members no-op
-            # the write.  Delegate-on-miss: when the drop happens
-            # AND we know the ring owner's address, forward the
-            # write to that owner so a misconfigured topology
-            # doesn't silently lose data.
-            peer_id = data.pop("__peer_id", None)
-            if peer_id and self.opts.get("cluster_id"):
-                jid = data.get("jid")
-                minions = data.get("minions") or []
-                if jid and salt.cluster.ring_membership.owns_for(
-                    self.opts, "jobs", jid
-                ):
-                    try:
-                        salt.utils.job.store_minions(self.opts, jid, minions)
-                    except Exception:  # pylint: disable=broad-except
-                        log.exception("Failed to mirror peer job submission %s", jid)
-                elif jid:
-                    self._delegate_on_miss(
-                        "jobs", jid, "store_minions", {"jid": jid, "minions": minions}
-                    )
-        elif tag.startswith("salt/job") and "/ret/" in tag:
-            # Cluster replication of job returns: minion responded to a
-            # peer master; persist the return into our local cache so a
-            # CLI on this master can deliver it to the user.
-            #
-            # Same multi-ring gating as the /new branch above.  Once
-            # the operator routes ``"jobs"`` to a ring, only ring
-            # owners persist the return locally; today (no routing
-            # entry) every master writes every return.  Delegate-on-
-            # miss forwards the write to the owner when this master
-            # isn't a ring member.
-            peer_id = data.pop("__peer_id", None)
-            if peer_id and self.opts.get("cluster_id"):
-                jid = data.get("jid")
-                if salt.cluster.ring_membership.owns_for(self.opts, "jobs", jid):
-                    try:
-                        salt.utils.job.store_job(self.opts, data)
-                    except Exception:  # pylint: disable=broad-except
-                        log.exception(
-                            "Failed to mirror peer job return for jid %s",
-                            jid,
-                        )
-                elif jid:
-                    self._delegate_on_miss("jobs", jid, "store_job", dict(data))
-        elif tag.startswith("salt/key"):
-            # Replicate accepted/rejected/denied/deleted minion key state
-            # across the cluster.  When a minion's key state changes on one
-            # master, ``salt.key.Key.change_state`` fires ``salt/key`` with
-            # the new state and the public key body.  ``MasterPubServerChannel``
-            # forwards the event to peers; here we install the bytes into the
-            # local pki tree so every master agrees on which minions are
-            # accepted without sharing pki_dir over a filesystem.
-            #
-            # Ring gating note: even when ring mode flips to voter
-            # sharding in stage 1, every master still needs the public
-            # key bytes to *verify* a minion's signature (latency-
-            # sensitive on every auth), so we keep replicating the bytes
-            # everywhere.  The "is this key accepted/denied" *metadata*
-            # is what stage 2+ will shard; that's a separate gate.
-            peer_id = data.pop("__peer_id", None)
-            if peer_id and self.opts.get("cluster_id"):
-                act = data.get("act")
-                minion_id = data.get("id")
-                pub = data.get("pub")
-                if minion_id and act:
-                    try:
-                        self._apply_peer_key_change(act, minion_id, pub)
-                    except Exception:  # pylint: disable=broad-except
-                        log.exception(
-                            "Failed to apply peer key change %s for %s",
-                            act,
-                            minion_id,
-                        )
-        elif tag == "rotate_cluster_aes_key":
-            peer_id = data.pop("__peer_id", None)
-            if peer_id:
-                log.debug("Rotating AES session key")
-                # Install the new cluster AES key locally before reload.
-                # Required when ``cluster_isolated_filesystem: True`` because
-                # the local ``cluster_pki_dir/.aes`` is never touched by the
-                # rotating peer; without this write the subsequent reload
-                # just re-reads the stale local file and keeps the old key
-                # (saltstack/salt#70543).  Harmless on shared-fs: the file
-                # already contains these bytes, so this is an idempotent
-                # overwrite.
-                self._install_rotated_cluster_aes(data)
-                SMaster.rotate_cluster_secret(
-                    self.opts, owner=False, publisher=self.ipc_publisher
-                )
-        else:
-            log.trace("Ignore tag %s", tag)
-
-    def _install_rotated_cluster_aes(self, data):
-        """
-        Decrypt our per-peer rotation payload and write the new key to local
-        ``cluster_pki_dir/.aes``.
-
-        The rotating master encodes a ``{peer_id: encrypted_new_key}`` dict in
-        the event payload under ``peers`` (see
-        :meth:`SMaster._build_rotate_peer_payload`).  Look up our own entry
-        (keyed on the bare master id — ``apply_master_config`` may have
-        suffixed ``_master`` to ``opts["id"]``), decrypt with our master
-        private key, and write to local ``.aes``.  The subsequent
-        ``rotate_cluster_secret`` reload reads this file back and installs it
-        into shared memory.
-
-        No-op when the payload lacks a ``peers`` key (older rotating peer, or
-        non-isolated path): fall through to the historical shared-fs reload.
-        """
-        peers = data.get("peers") if isinstance(data, dict) else None
-        if not peers:
-            return
-        master_id = self.opts["id"].removesuffix("_master")
-        blob = peers.get(master_id)
-        if blob is None:
-            log.debug(
-                "cluster rotate: no payload entry for %s; skipping install",
-                master_id,
-            )
-            return
-        rsa_path = os.path.join(self.opts["pki_dir"], "master.pem")
-        try:
-            new_key = salt.crypt.PrivateKey.from_file(rsa_path).decrypt(
-                blob,
-                algorithm=self.opts.get("cluster_encryption_algorithm", "OAEP-SHA1"),
-            )
-        except Exception:  # pylint: disable=broad-except
-            log.exception("cluster rotate: failed to decrypt new key for %s", master_id)
-            return
-        aes_path = pathlib.Path(self.opts["cluster_pki_dir"]) / ".aes"
-        aes_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with salt.utils.files.set_umask(0o177):
-                tmp = aes_path.with_name(aes_path.name + ".new")
-                tmp.write_bytes(new_key)
-                os.rename(tmp, aes_path)
-        except Exception:  # pylint: disable=broad-except
-            log.exception("cluster rotate: failed to persist new key to %s", aes_path)
-            return
-        log.info(
-            "cluster rotate: installed new cluster_aes (%d bytes) for %s",
-            len(new_key),
-            master_id,
-        )
-
-    _PEER_KEY_STATE = {
-        "accept": "accepted",
-        "reject": "rejected",
-        "pend": "pending",
-    }
-
-    def _delegate_on_miss(self, data_type, key, write_kind, payload):
-        """
-        Delegate a routed write this master doesn't own to the ring
-        owner.
-
-        When :func:`salt.cluster.ring_membership.owns_for` answers
-        ``False`` because this master isn't a ring member (or the
-        key hashes to a sibling), the cluster bus has already
-        replicated the same event to every cluster peer including
-        the owner.  Under symmetric cluster topology the owner
-        already wrote — this delegate is a safety net for asymmetric
-        topologies where the bus event might not reach the owner.
-
-        Fires a local salt event ``cluster/runner/delegate_write``
-        that the publish daemon picks up and forwards as a cluster-
-        AES-encrypted ``cluster/peer/delegate-write`` event targeted
-        at the named ring's current owner.
-
-        :param data_type:  Logical cache identifier
-                           (e.g. ``"jobs"``).
-        :param key:        The key whose ownership determines the
-                           owner (typically the JID).
-        :param write_kind: ``"store_minions"`` or ``"store_job"`` —
-                           the receiver dispatches based on this.
-        :param payload:    Opaque dict the receiver applies via the
-                           appropriate returner function.
-        """
-        import salt.utils.event  # pylint: disable=import-outside-toplevel
-
-        ring_id = salt.cluster.ring_membership.get_routes().get(data_type)
-        if not ring_id:
-            # No routing for this data_type — owns_for would have
-            # returned True (broadcast) and we wouldn't have ended
-            # up here.  Defensive skip.
-            return
-        ring = salt.cluster.ring_membership.get_ring(ring_id)
-        owner = None
-        if ring and ring.nodes():
-            try:
-                owner = ring.get_owner(key)
-            except Exception:  # pylint: disable=broad-except
-                owner = None
-        if not owner or owner == salt.cluster.node_id(self.opts):
-            # No reachable owner, or we ARE the owner (shouldn't
-            # happen — owns_for would have returned True).  Drop
-            # silently; ``drop_stats`` already counted this.
-            return
-        try:
-            with salt.utils.event.get_event(
-                "master", sock_dir=self.opts["sock_dir"], opts=self.opts, listen=False
-            ) as event:
-                event.fire_event(
-                    {
-                        "data_type": data_type,
-                        "ring_id": ring_id,
-                        "owner": owner,
-                        "write_kind": write_kind,
-                        "payload": payload,
-                    },
-                    "cluster/runner/delegate_write",
-                )
-        except Exception:  # pylint: disable=broad-except
-            log.exception(
-                "delegate-on-miss: failed to fire delegate event for %s/%s",
-                data_type,
-                key,
-            )
-
-    def _apply_peer_key_change(self, act, minion_id, pub):
-        """
-        Mirror a peer master's minion-key state change into our local
-        keys cache so this master can authenticate the minion without
-        sharing storage with the other cluster members.
-
-        ``act`` is one of accept/reject/pend/deny/delete; ``pub`` is the
-        public key PEM (None for ``delete``).
-        """
-        cache = salt.cache.Cache(self.opts, driver=self.opts["keys.cache_driver"])
-        if act == "delete":
-            try:
-                cache.flush("keys", minion_id)
-            except Exception:  # pylint: disable=broad-except
-                log.exception("_apply_peer_key_change: flush keys/%s failed", minion_id)
-            try:
-                cache.flush("denied_keys", minion_id)
-            except Exception:  # pylint: disable=broad-except
-                log.exception(
-                    "_apply_peer_key_change: flush denied_keys/%s failed",
-                    minion_id,
-                )
-            return
-        if not pub:
-            return
-        if act == "deny":
-            cache.store("denied_keys", minion_id, [pub])
-            log.info("Applied peer key change: deny minion %s", minion_id)
-            return
-        state = self._PEER_KEY_STATE.get(act)
-        if state is None:
-            return
-        cache.store("keys", minion_id, {"state": state, "pub": pub})
-        log.info(
-            "Applied peer key change: %s minion %s (state=%s)",
-            act,
-            minion_id,
-            state,
-        )
-
-    def run(self):
-        io_loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(io_loop)
-        with salt.utils.event.get_master_event(
-            self.opts, self.opts["sock_dir"], io_loop=io_loop, listen=True
-        ) as event_bus:
-            event_bus.subscribe("")
-            event_bus.set_event_handler(self.handle_event)
-            try:
-                io_loop.run_forever()
-            except (KeyboardInterrupt, SystemExit):
-                pass
-            finally:
-                io_loop.close()
 
 
 class RequestRouter:
@@ -2605,7 +1908,6 @@ class AESFuncs(TransportMethods):
         "_pillar",
         "_minion_event",
         "_return",
-        "_syndic_return",
         "minion_runner",
         "pub_ret",
         "minion_pub",
@@ -2646,7 +1948,6 @@ class AESFuncs(TransportMethods):
         "_file_envs",
         "_file_recv",
         "_return",
-        "_syndic_return",
         "pub_ret",
         "_register_resources",
         "verify_minion",
@@ -2733,7 +2034,6 @@ class AESFuncs(TransportMethods):
         # (See the class-level directive above; suppresses method-hidden.)
         self._pillar = self._sync_pillar
         self._return = self._sync_return
-        self._syndic_return = self._sync_syndic_return
         self._register_resources = self._sync_register_resources
         self._file_recv = self._sync_file_recv
         self.verify_minion = self._sync_verify_minion
@@ -3078,28 +2378,6 @@ class AESFuncs(TransportMethods):
         # when minions report inventory; otherwise bare-id / T@ targeting breaks
         # silently while still returning success to the minion.
         #
-        # Two cross-master register paths depending on ring configuration:
-        #
-        # * Standalone or broadcast (no ``resource_index`` ring configured):
-        #   write the full set locally here, fire a single broadcast
-        #   replication event; every peer applies the full set on arrival.
-        #
-        # * Ring-routed (operator ran ``salt-run cluster.ring_create
-        #   resource_index`` + ``cluster.route_set resource_index ring``):
-        #   the ring state only lives in the publish-daemon process (its
-        #   per-ring Raft groups aren't visible across the MWorker fork
-        #   boundary -- see ``salt/cluster/ring_membership.py`` module
-        #   docstring).  To avoid a double-write of peer-owned SRNs,
-        #   skip the local MWorker write entirely when the cluster is
-        #   healthy and defer both the local-owner shard write and the
-        #   peer fan-out to ``_run_delegate_resource_register_write``
-        #   in the publish daemon, which has ring access.
-        opts = self.opts or {}
-        cluster_mode = bool(
-            opts.get("cluster_id")
-            and opts.get("cluster_isolated_filesystem")
-            and opts.get("cluster_cache_replication") is not False
-        )
         # Chunked-register metadata: the minion-side register loop ships
         # resource inventory in per-type chunks tagged with
         # ``chunk_rtype`` / ``chunk_index`` / ``chunk_final``.  Only the
@@ -3113,63 +2391,24 @@ class AESFuncs(TransportMethods):
         chunk_final = load.get("chunk_final", True)
         chunk_index = load.get("chunk_index")
         chunk_scope = chunk_rtype if chunk_rtype else "__all__"
-        if not cluster_mode:
-            n_put, n_del = salt.utils.minions.update_resource_index_chunk(
-                self.opts,
-                load["id"],
-                load["resources"],
-                chunk_final,
-                chunk_scope=chunk_scope,
-                chunk_index=chunk_index,
-            )
-            log.debug(
-                "Registered resources for minion '%s' scope=%s final=%s: "
-                "%s (put=%d, deleted=%d)",
-                load["id"],
-                chunk_scope,
-                chunk_final,
-                list(load["resources"].keys()),
-                n_put,
-                n_del,
-            )
-        else:
-            log.debug(
-                "resource-registry: deferring local + peer register for "
-                "minion '%s' scope=%s final=%s to publish-daemon via "
-                "replication event",
-                load["id"],
-                chunk_scope,
-                chunk_final,
-            )
-        # Cross-master replication: fire a cluster-runner event the publish
-        # daemon intercepts.  ``_run_delegate_resource_register_write``
-        # consults ``ring_membership.get_ring("resource_index")`` and
-        # either partitions by owner (ring-routed) or fans to every peer
-        # (broadcast fallback).  In cluster mode the daemon also owns
-        # the local-shard write so the MWorker here doesn't double-write.
-        # ``chunk_final`` + ``chunk_scope`` + ``chunk_index`` are
-        # propagated through the event so peers (and the local
-        # publish-daemon writer) honor the same chunk-aggregation
-        # semantics and the out-of-order gap check.
-        if cluster_mode:
-            try:
-                from salt.cache._cluster_replicator import (  # pylint: disable=import-outside-toplevel
-                    fire_resource_register_write,
-                )
-
-                fire_resource_register_write(
-                    opts,
-                    load["id"],
-                    load["resources"],
-                    chunk_final=chunk_final,
-                    chunk_scope=chunk_scope,
-                    chunk_index=chunk_index,
-                )
-            except Exception:  # pylint: disable=broad-except
-                log.exception(
-                    "resource-replicate: failed to fan out register for %s",
-                    load["id"],
-                )
+        n_put, n_del = salt.utils.minions.update_resource_index_chunk(
+            self.opts,
+            load["id"],
+            load["resources"],
+            chunk_final,
+            chunk_scope=chunk_scope,
+            chunk_index=chunk_index,
+        )
+        log.debug(
+            "Registered resources for minion '%s' scope=%s final=%s: "
+            "%s (put=%d, deleted=%d)",
+            load["id"],
+            chunk_scope,
+            chunk_final,
+            list(load["resources"].keys()),
+            n_put,
+            n_del,
+        )
         fire_event = False
         # Persist per-resource grains in the ``resource_grains`` cache bank
         # so ``salt -G '<key>:<value>' …`` can match resources alongside
@@ -3579,158 +2818,6 @@ class AESFuncs(TransportMethods):
         except salt.exceptions.SaltCacheError:
             log.error("Could not store job information for load: %s", load)
 
-        # Topology-return hand-off: detect via envelope origin (NOT by
-        # parsing ``load["jid"]``) so native Salt jid formats and
-        # ``unique_jid: True`` keep working.  When this return belongs to
-        # a publish that was originated by a foreign cluster, fire
-        # ``salt/topology/return/<origin>/<jid>`` so the publish daemon's
-        # topology event subscriber can forward it upstream.
-        if self.opts.get("topology_enabled") and isinstance(load, dict):
-            self._maybe_fire_topology_return(load, async_path=True)
-
-    def _maybe_fire_topology_return(self, load, *, async_path):
-        """
-        Shared helper for the async and sync ``_return`` paths.
-
-        Determines, from the envelope on ``load["topology"]``, whether an
-        incoming minion return needs upstream forwarding.  Checks the
-        breadcrumb MmapCache under ``opts["pki_dir"]/master/`` to confirm
-        this master actually forwarded the originating publish; if so,
-        fires a ``salt/topology/return/<origin>/<jid>`` event that the
-        publish daemon's topology subscriber picks up.
-
-        No action on any guard-clause miss.  Any exception during the
-        hand-off is logged and swallowed --- a storage/forwarding error
-        on the topology path must never fail the local return path.
-        """
-        try:
-            topology = load.get("topology") or {}
-            origin = topology.get("origin")
-            jid = load.get("jid")
-            if jid is None:
-                return
-            # Lazy imports so pre-topology deployments never pull in the
-            # topology package.
-            import salt.topology.breadcrumbs as _bc  # pylint: disable=import-outside-toplevel
-
-            # Minions do not echo ``load["topology"]`` back through the
-            # ``_return`` payload (the minion rebuilds ``load`` from the
-            # function result dict in :meth:`_prepare_return_pub`).  The
-            # breadcrumb table on this master records every jid that we
-            # forwarded from an inbound peer along with that peer's
-            # ``cluster_id`` -- which is the correct next hop for a
-            # return heading back toward origin.  Use the breadcrumb's
-            # link as the tag's routing slug when the envelope is
-            # missing; the publish daemon's subscriber only needs
-            # "where to send next" and will look up the breadcrumb
-            # itself anyway.
-            cache = _bc.open_reader(self.opts)
-            try:
-                inbound = _bc.lookup(cache, jid)
-            finally:
-                closer = getattr(cache, "close", None)
-                if closer is not None:
-                    try:
-                        closer()
-                    except Exception:  # pylint: disable=broad-except
-                        pass
-            if inbound is None:
-                # No breadcrumb -- we did not forward this jid, so there
-                # is nothing to send upstream.  This also covers the
-                # locally-originated publish case (origin == self).
-                return
-            if not origin:
-                origin = inbound
-            if origin == self.opts.get("cluster_id"):
-                return
-            tag = f"salt/topology/return/{origin}/{jid}"
-            data = {"load": load}
-            if async_path and hasattr(self.event, "fire_event_async"):
-                # Schedule the async fire without awaiting --- the sync
-                # ``fire_event`` fallback keeps semantics identical even
-                # if an async loop isn't currently running the handler.
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(self.event.fire_event_async(data, tag))
-                    return
-                except RuntimeError:
-                    pass
-            self.event.fire_event(data, tag)
-        except Exception:  # pylint: disable=broad-except
-            log.exception("topology: _return hand-off failed")
-
-    async def _syndic_return(self, load):
-        """
-        Receive a syndic minion return and format it to look like returns from
-        individual minions.
-
-        :param dict load: The minion payload
-        """
-        loads = load.get("load")
-        if not isinstance(loads, list):
-            loads = [load]  # support old syndics not aggregating returns
-        loop = asyncio.get_running_loop()
-        for load in loads:
-            # Verify the load
-            if any(key not in load for key in ("return", "jid", "id")):
-                continue
-            # if we have a load, save it -- returner is sync/disk-bound, so
-            # push it to the default executor to keep the ioloop responsive.
-            if load.get("load") and self.opts["master_job_cache"]:
-                fstr = "{}.save_load".format(self.opts["master_job_cache"])
-                await loop.run_in_executor(
-                    None,
-                    self.mminion.returners[fstr],
-                    load["jid"],
-                    load["load"],
-                )
-
-            # Register the syndic
-
-            # We are creating a path using user suplied input. Use the
-            # clean_path to prevent a directory traversal. The mkdir/write
-            # dance is disk I/O; do it off-thread.
-            root = os.path.join(self.opts["cachedir"], "syndics")
-            syndic_cache_path = os.path.join(
-                self.opts["cachedir"], "syndics", load["id"]
-            )
-            if salt.utils.verify.clean_path(
-                root, syndic_cache_path
-            ) and not os.path.exists(syndic_cache_path):
-                await loop.run_in_executor(
-                    None, self._write_syndic_cache_marker, syndic_cache_path
-                )
-
-            # Format individual return loads
-            for key, item in load["return"].items():
-                ret = {"jid": load["jid"], "id": key}
-                ret.update(item)
-                if "master_id" in load:
-                    ret["master_id"] = load["master_id"]
-                if "fun" in load:
-                    ret["fun"] = load["fun"]
-                if "fun_args" in load:
-                    ret["fun_args"] = load["fun_args"]
-                if "out" in load:
-                    ret["out"] = load["out"]
-                if "sig" in load:
-                    ret["sig"] = load["sig"]
-                await self._return(ret)
-
-    @staticmethod
-    def _write_syndic_cache_marker(syndic_cache_path):
-        """
-        Sync helper for ``_syndic_return`` executor offload: create the
-        parent dir if missing and touch an empty marker file. Extracted so
-        the mkdir + open + write sequence runs as a single unit of work in
-        the thread pool.
-        """
-        path_name = os.path.split(syndic_cache_path)[0]
-        if not os.path.exists(path_name):
-            os.makedirs(path_name)
-        with salt.utils.files.fopen(syndic_cache_path, "w") as wfh:
-            wfh.write("")
-
     async def minion_runner(self, clear_load):
         """
         Execute a runner from a minion, return the runner's function data
@@ -4053,62 +3140,28 @@ class AESFuncs(TransportMethods):
         load = self._AESFuncs__verify_load(load, ("id", "resources"))
         if load is False:
             return {}
-        opts = self.opts or {}
-        cluster_mode = bool(
-            opts.get("cluster_id")
-            and opts.get("cluster_isolated_filesystem")
-            and opts.get("cluster_cache_replication") is not False
-        )
         chunk_rtype = load.get("chunk_rtype")
         chunk_final = load.get("chunk_final", True)
         chunk_index = load.get("chunk_index")
         chunk_scope = chunk_rtype if chunk_rtype else "__all__"
-        if not cluster_mode:
-            n_put, n_del = salt.utils.minions.update_resource_index_chunk(
-                self.opts,
-                load["id"],
-                load["resources"],
-                chunk_final,
-                chunk_scope=chunk_scope,
-                chunk_index=chunk_index,
-            )
-            log.debug(
-                "Registered resources for minion '%s' scope=%s final=%s: "
-                "%s (put=%d, deleted=%d)",
-                load["id"],
-                chunk_scope,
-                chunk_final,
-                list(load["resources"].keys()),
-                n_put,
-                n_del,
-            )
-        else:
-            log.debug(
-                "resource-registry: deferring local + peer register for "
-                "minion '%s' scope=%s final=%s to publish-daemon via "
-                "replication event",
-                load["id"],
-                chunk_scope,
-                chunk_final,
-            )
-            try:
-                from salt.cache._cluster_replicator import (  # pylint: disable=import-outside-toplevel
-                    fire_resource_register_write,
-                )
-
-                fire_resource_register_write(
-                    opts,
-                    load["id"],
-                    load["resources"],
-                    chunk_final=chunk_final,
-                    chunk_scope=chunk_scope,
-                    chunk_index=chunk_index,
-                )
-            except Exception:  # pylint: disable=broad-except
-                log.exception(
-                    "resource-replicate: failed to fan out register for %s",
-                    load["id"],
-                )
+        n_put, n_del = salt.utils.minions.update_resource_index_chunk(
+            self.opts,
+            load["id"],
+            load["resources"],
+            chunk_final,
+            chunk_scope=chunk_scope,
+            chunk_index=chunk_index,
+        )
+        log.debug(
+            "Registered resources for minion '%s' scope=%s final=%s: "
+            "%s (put=%d, deleted=%d)",
+            load["id"],
+            chunk_scope,
+            chunk_final,
+            list(load["resources"].keys()),
+            n_put,
+            n_del,
+        )
         if self.opts.get("minion_data_cache", False):
             resource_grains = load.get("resource_grains") or {}
             try:
@@ -4328,51 +3381,6 @@ class AESFuncs(TransportMethods):
             )
         except salt.exceptions.SaltCacheError:
             log.error("Could not store job information for load: %s", load)
-
-        # Topology-return hand-off: envelope-based detection, breadcrumb
-        # gated.  See ``_maybe_fire_topology_return`` for details.
-        if self.opts.get("topology_enabled") and isinstance(load, dict):
-            self._maybe_fire_topology_return(load, async_path=False)
-
-    def _sync_syndic_return(self, load):
-        """Sync-shim body of ``_syndic_return`` (pre-PR verbatim)."""
-        loads = load.get("load")
-        if not isinstance(loads, list):
-            loads = [load]
-        for load in loads:
-            if any(key not in load for key in ("return", "jid", "id")):
-                continue
-            if load.get("load") and self.opts["master_job_cache"]:
-                fstr = "{}.save_load".format(self.opts["master_job_cache"])
-                self.mminion.returners[fstr](load["jid"], load["load"])
-
-            root = os.path.join(self.opts["cachedir"], "syndics")
-            syndic_cache_path = os.path.join(
-                self.opts["cachedir"], "syndics", load["id"]
-            )
-            if salt.utils.verify.clean_path(
-                root, syndic_cache_path
-            ) and not os.path.exists(syndic_cache_path):
-                path_name = os.path.split(syndic_cache_path)[0]
-                if not os.path.exists(path_name):
-                    os.makedirs(path_name)
-                with salt.utils.files.fopen(syndic_cache_path, "w") as wfh:
-                    wfh.write("")
-
-            for key, item in load["return"].items():
-                ret = {"jid": load["jid"], "id": key}
-                ret.update(item)
-                if "master_id" in load:
-                    ret["master_id"] = load["master_id"]
-                if "fun" in load:
-                    ret["fun"] = load["fun"]
-                if "fun_args" in load:
-                    ret["fun_args"] = load["fun_args"]
-                if "out" in load:
-                    ret["out"] = load["out"]
-                if "sig" in load:
-                    ret["sig"] = load["sig"]
-                self._return(ret)
 
     def _sync_minion_runner(self, clear_load):
         """Sync-shim body of ``minion_runner``."""
@@ -5178,10 +4186,6 @@ class AuthFuncs(TransportMethods):
             "publish_port": self.opts["publish_port"],
         }
 
-        _topology_cluster_id = _topology_cluster_id_for_auth(self.opts)
-        if _topology_cluster_id:
-            ret["cluster_id"] = _topology_cluster_id
-
         # sign the master's pubkey (if enabled) before it is
         # sent to the minion that was just authenticated
         if self.opts["master_sign_pubkey"]:
@@ -5739,10 +4743,6 @@ class AuthFuncs(TransportMethods):
             "pub_key": self.master_key.get_pub_str(),
             "publish_port": self.opts["publish_port"],
         }
-
-        _topology_cluster_id = _topology_cluster_id_for_auth(self.opts)
-        if _topology_cluster_id:
-            ret["cluster_id"] = _topology_cluster_id
 
         if self.opts["master_sign_pubkey"]:
             if self.master_key.pubkey_signature:
@@ -6324,7 +5324,6 @@ class ClearFuncs(TransportMethods):
         )
         minions = _res.get("minions", list())
         missing = _res.get("missing", list())
-        ssh_minions = _res.get("ssh_minions", False)
 
         auth_key = clear_load.get("key", None)
 
@@ -6601,40 +5600,17 @@ class ClearFuncs(TransportMethods):
 
         # If we order masters (via a syndic), don't short circuit if no minions
         # are found
-        if not self.opts.get("order_masters"):
-            # Check for no minions
-            if not minions:
-                # Topology forward-only exception: when
-                # ``topology_enabled`` is set and the target contains
-                # ``C@`` scopes that name clusters OTHER than this
-                # master's own topology ``cluster_id``, the publish
-                # must still flow through
-                # :meth:`MasterPubServerChannel.publish_payload` ->
-                # :func:`salt.topology.router.on_publish` so the
-                # topology router can forward it to the named peer
-                # cluster(s).  Short-circuiting here on the empty
-                # local-match would drop the publish before it ever
-                # reaches the router.
-                #
-                # A target like ``nonexistent-minion`` (no topology
-                # scope) still errors out below --- the forward-only
-                # path is only taken when at least one ``C@`` scope
-                # names a non-local cluster.
-                if not self._topology_forward_only_target(
-                    clear_load["tgt"], clear_load.get("tgt_type", "glob")
-                ):
-                    return {
-                        "enc": "clear",
-                        "load": {
-                            "jid": None,
-                            "minions": minions,
-                            "error": (
-                                "Master could not resolve minions for target {}".format(
-                                    clear_load["tgt"]
-                                )
-                            ),
-                        },
-                    }
+        if not minions:
+            return {
+                "enc": "clear",
+                "load": {
+                    "jid": None,
+                    "minions": minions,
+                    "error": "Master could not resolve minions for target {}".format(
+                        clear_load["tgt"]
+                    ),
+                },
+            }
         if extra.get("batch", None) and batch_async_required(self.opts, minions, extra):
             return await self.publish_batch(clear_load, minions, missing)
 
@@ -6658,7 +5634,6 @@ class ClearFuncs(TransportMethods):
         )
         # An alternative to copy may be to pop it
         # payload.pop("_stamp")
-        self._send_ssh_pub(payload, ssh_minions=ssh_minions)
 
         await self._send_pub(payload)
         return {
@@ -6686,94 +5661,6 @@ class ClearFuncs(TransportMethods):
         if not record:
             return False
         return record.get("state") == "accepted"
-
-    def _topology_forward_only_target(self, tgt, tgt_type):
-        """
-        Return ``True`` when a publish with no local-match minions
-        should still be allowed through for topology-level
-        forwarding to one or more peer clusters.
-
-        Two widening cases, both gated on ``topology_enabled``:
-
-        1. **Compound ``C@`` scope to peer cluster(s)**: the target
-           carries at least one ``C@`` scope naming a cluster
-           OTHER than this master's own topology ``cluster_id``.
-           :func:`salt.topology.router.on_publish` fans the publish
-           to the named peers; the origin's empty local-match is
-           expected.
-
-        2. **Bare target on topology-enabled master**: a glob /
-           list / pcre target that resolved to zero local minions
-           at this master.  The target may name a minion that
-           lives on an adjacent peer cluster whose minion ids
-           this master has no way to pre-enumerate (the summary
-           gossip carries aggregate counts + histograms, not the
-           minion-id manifest; see
-           :class:`salt.topology.summary.ClusterSummary`).  The
-           publish is widened to flood-forward so the peer
-           cluster(s) whose local matcher resolves the target can
-           publish and return.  Per-publish amplification is
-           bounded by:
-
-           * jid-keyed breadcrumb + path authentication in
-             :meth:`TopologyRouter.forward_publish` --- each hop
-             forwards a given jid exactly once.
-           * mesh dedup via the authenticated path --- no cycle
-             re-propagates.
-           * every peer's local matcher independently decides
-             whether to publish; genuinely-nonexistent target
-             ids simply match nothing everywhere and the client
-             reports timeout, not a lingering flood.
-
-           Trade-off: a mistyped glob (``salt east-sub-minionx
-           test.ping``) now cross-cluster-floods instead of
-           returning "could not resolve minions."  The
-           alternative (summary-driven minion-id resolution)
-           would require wire-level changes to
-           :class:`ClusterSummary` that break its size-bounding
-           invariant; see follow-up ``bug-003`` in the agents
-           report.
-
-        For non-topology masters this always returns ``False``;
-        the legacy "no minions matched" error fires as before.
-        """
-        if not self.opts.get("topology_enabled"):
-            return False
-        try:
-            # Local import keeps non-topology masters out of this path.
-            import salt.topology.router as topology_router
-        except ImportError:
-            return False
-
-        if tgt_type in ("compound", "compound_pillar_exact", "nodegroup"):
-            # Case 1: compound target with ``C@`` scoping.
-            try:
-                destinations = topology_router.extract_cluster_scope(tgt)
-            except Exception:  # pylint: disable=broad-except
-                return False
-            if destinations is None:
-                # Flood (either no C@ at all, or a ``not`` makes extraction
-                # conservative-flood).  Fall through to the bare-target
-                # case below so the publish still forwards --- a compound
-                # target like ``not C@east and web-*`` from topo-east
-                # might legitimately resolve on a peer cluster.
-                pass
-            else:
-                local_cluster_id = _topology_cluster_id_for_auth(self.opts)
-                # Any destination not equal to our local cluster_id
-                # implies a peer-cluster forward opportunity.
-                # ``local_cluster_id`` may be ``""`` on a master whose
-                # topology config has no ``cluster_id`` --- in that case
-                # every named destination is "someone else" and the
-                # forward is still worth attempting.
-                remote = {c for c in destinations if c and c != local_cluster_id}
-                return bool(remote)
-
-        # Case 2: bare target (glob / list / pcre) under topology.
-        # No cluster scope to inspect --- let the publish forward and
-        # rely on peer-cluster local matchers to resolve.  See the
-        # docstring above for the bound-and-trade-off discussion.
-        return True
 
     def _prep_auth_info(self, clear_load, want_stacked=False):
         """
@@ -6898,20 +5785,6 @@ class ClearFuncs(TransportMethods):
         for chan in self.channels:
             tasks.add(asyncio.create_task(chan.publish(load)))
         await asyncio.gather(*tasks)
-
-    @property
-    def ssh_client(self):
-        if not hasattr(self, "_ssh_client"):
-            self._ssh_client = salt.client.ssh.client.SSHClient(mopts=self.opts)
-        return self._ssh_client
-
-    def _send_ssh_pub(self, load, ssh_minions=False):
-        """
-        Take a load and send it across the network to ssh minions
-        """
-        if self.opts["enable_ssh_minions"] is True and ssh_minions is True:
-            log.debug("Send payload to ssh minions")
-            threading.Thread(target=self.ssh_client.cmd, kwargs=load).start()
 
     def _prep_pub(self, minions, jid, clear_load, extra, missing):
         """
