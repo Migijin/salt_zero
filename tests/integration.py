@@ -28,6 +28,7 @@ def exercise(root: Path, children: list) -> None:
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
         {"cluster_id": "demo"},
+        {"cache": "mmap_cache"},
         {"fileserver_backend": ["gitfs"]},
     ):
         try:
@@ -118,6 +119,19 @@ blocked:
             time.sleep(3)
     config = str(master / "master")
     options = salt.config.master_config(config)
+    from salt.utils.resource_registry import get_registry
+
+    registry = get_registry(options)
+    registry.register_minion("fixture", {"vm": ["old"], "disk": ["a"]})
+    registry.register_minion_chunk("fixture", {"vm": ["b"]}, True, "vm", 1)
+    assert registry.has_srn("vm", "old")
+    get_registry(options).register_minion_chunk(
+        "fixture", {"vm": ["a"]}, False, "vm", 0
+    )
+    assert registry.get_resource_ids_by_type("vm") == ["a", "b"]
+    assert registry.resolve_bare_resource_id("a") == [("disk", "a"), ("vm", "a")]
+    registry.register_minion("fixture", {})
+    assert not registry.has_srn("vm", "a")
     assert salt.modules.aptpkg.__virtualname__ == "pkg"
     assert callable(salt.states.pkg.installed)
     assert salt.grains.core.saltpath()["saltpath"] == salt.syspaths.INSTALL_DIR

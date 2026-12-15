@@ -976,7 +976,6 @@ VALID_OPTS = immutabletypes.freeze(
         # ``resource_grains`` and uses it to answer arbitrary
         # ``<path>:<value>`` grain-target predicates without walking
         # the bank.  See :mod:`salt.utils.mmap_trie_index`.
-        "enable_grain_trie_index": bool,
         # Per-``(path, value)`` sr_key list cap for the trie index.
         # Buckets that exceed this size are replaced with a sentinel
         # that forces that specific predicate to fall back to the
@@ -1189,13 +1188,9 @@ VALID_OPTS = immutabletypes.freeze(
         # Minion data cache driver (one of salt.cache.* modules)
         "cache": str,
         # Enables a fast in-memory cache booster and sets the expiration time.
-        "memcache_expire_seconds": int,
         # Set a memcache limit in items (bank + key) per cache storage (driver + driver_opts).
-        "memcache_max_items": int,
         # Each time a cache storage got full cleanup all the expired items not just the oldest one.
-        "memcache_full_cleanup": bool,
         # Enable collecting the memcache stats and log it on `debug` log level.
-        "memcache_debug": bool,
         # Thin and minimal Salt extra modules
         "thin_extra_mods": str,
         "min_extra_mods": str,
@@ -1938,7 +1933,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "master_job_cache": "local_cache",
         "job_cache_store_endtime": False,
         "minion_data_cache": True,
-        "enable_grain_trie_index": False,
         "grain_trie_max_list_size": 100000,
         "grain_trie_build_batch_size": 1024,
         "enforce_mine_cache": False,
@@ -2079,10 +2073,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "http_request_timeout": 1 * 60 * 60.0,  # 1 hour
         "http_max_body": 100 * 1024 * 1024 * 1024,  # 100GB
         "cache": "localfs",
-        "memcache_expire_seconds": 0,
-        "memcache_max_items": 1024,
-        "memcache_full_cleanup": False,
-        "memcache_debug": False,
         "thin_extra_mods": "",
         "min_extra_mods": "",
         "thin_exclude_saltexts": False,
@@ -2316,6 +2306,9 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
 
 
 def _validate_local_roots(opts):
+    for key, driver in (("cache", "localfs"), ("keys.cache_driver", "localfs_key")):
+        if opts.get(key, driver) != driver:
+            raise salt.exceptions.SaltConfigurationError(f"{key} requires {driver}")
     if opts.get("fileserver_backend") != ["roots"]:
         raise salt.exceptions.SaltConfigurationError("Only the roots fileserver is supported")
     if any(opts.get(key) not in (None, "", "base") for key in ("saltenv", "pillarenv")):

@@ -14,9 +14,7 @@ import salt.payload
 import salt.transport
 import salt.utils.args
 import salt.utils.data
-import salt.utils.grain_target_cache
 import salt.utils.metrics
-import salt.utils.mmap_trie_index
 import salt.utils.network
 import salt.utils.resource_registry
 import salt.utils.resources
@@ -253,73 +251,6 @@ _RESOURCE_INDEX_KEY = "index"
 RESOURCE_INDEX_SCHEMA_VERSION = 2
 
 
-def resource_index_srn_key(resource_type, resource_id):
-    """
-    Canonical cache / ``by_id`` key for a Salt resource (SRN without ``T@``).
-
-    :param str resource_type: Resource type (e.g. ``"ssh"``).
-    :param str resource_id: Bare resource id (e.g. ``"web-01"``).
-    :rtype: str
-    """
-    return salt.utils.resource_registry.resource_index_srn_key(
-        resource_type, resource_id
-    )
-
-
-def _empty_resource_index():
-    return {
-        "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-        "by_id": {},
-        "by_type": {},
-        "by_minion": {},
-    }
-
-
-def _coerce_resource_index_schema(index):
-    """
-    Normalize a loaded index dict to :data:`RESOURCE_INDEX_SCHEMA_VERSION`.
-
-    Older indexes used bare resource ids as ``by_id`` keys, which cannot
-    represent the same id under multiple types. Those are rebuilt from
-    ``by_minion``, which remains authoritative.
-
-    Preserved as a pure utility for test fixtures and one-shot migration
-    from legacy on-disk blobs. Not on any production read path.
-    """
-    if not isinstance(index, dict):
-        return _empty_resource_index()
-    if index.get("schema_version") == RESOURCE_INDEX_SCHEMA_VERSION:
-        return {
-            "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-            "by_id": dict(index.get("by_id") or {}),
-            "by_type": dict(index.get("by_type") or {}),
-            "by_minion": dict(index.get("by_minion") or {}),
-        }
-    by_minion = dict(index.get("by_minion") or {})
-    by_type = dict(index.get("by_type") or {})
-    by_id = {}
-    for minion_id, resources in by_minion.items():
-        if not isinstance(resources, dict):
-            continue
-        for rtype, rids in resources.items():
-            if not isinstance(rids, list):
-                continue
-            for rid in rids:
-                by_id[resource_index_srn_key(rtype, rid)] = {
-                    "minion": minion_id,
-                    "type": rtype,
-                }
-    return {
-        "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-        "by_id": by_id,
-        "by_type": by_type,
-        "by_minion": by_minion,
-    }
-
-
-# Functions where resources run inline and their results are merged into the
-# managing minion's own response. The operator sees ONE combined block + ONE
-# Summary section instead of separate blocks per resource.
 _MERGE_RESOURCE_FUNS = frozenset(
     {
         "state.apply",
@@ -331,39 +262,17 @@ _MERGE_RESOURCE_FUNS = frozenset(
 )
 
 
-def _build_resource_index(by_minion):
+def resource_index_srn_key(resource_type, resource_id):
     """
-    Build the three-way flat index from a ``{minion_id: {rtype: [rid, ...]}}``
-    mapping. Pure utility; used by test fixtures and migration scripts.
+    Canonical cache / ``by_id`` key for a Salt resource (SRN without ``T@``).
 
-    Returns::
-
-        {
-            "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-            "by_id":     {"<type>:<id>": {"minion": minion_id, "type": rtype}, ...},
-            "by_type":   {rtype: [rid, ...], ...},
-            "by_minion": {minion_id: {rtype: [rid, ...]}, ...},
-        }
+    :param str resource_type: Resource type (e.g. ``"ssh"``).
+    :param str resource_id: Bare resource id (e.g. ``"web-01"``).
+    :rtype: str
     """
-    by_id = {}
-    by_type = {}
-    for minion_id, resources in by_minion.items():
-        for rtype, rids in resources.items():
-            if rtype not in by_type:
-                by_type[rtype] = []
-            for rid in rids:
-                by_id[resource_index_srn_key(rtype, rid)] = {
-                    "minion": minion_id,
-                    "type": rtype,
-                }
-                if rid not in by_type[rtype]:
-                    by_type[rtype].append(rid)
-    return {
-        "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-        "by_id": by_id,
-        "by_type": by_type,
-        "by_minion": dict(by_minion),
-    }
+    return salt.utils.resource_registry.resource_index_srn_key(
+        resource_type, resource_id
+    )
 
 
 def update_resource_index(opts, minion_id, resources):
@@ -497,38 +406,6 @@ def _is_resource_id_literal_predicate(expr, delimiter):
     return _is_literal_glob(pattern)
 
 
-def _resource_id_prefix_predicate(expr, delimiter, regex_match):
-    """
-    Return ``(id_prefix, full_pattern)`` iff ``expr`` is a flat
-    ``resource_id:<glob>`` predicate with a non-empty fixed prefix.
-
-    Mirrors the shape checks of :func:`_resource_id_candidates` (same
-    key / no nested delimiter / non-empty pattern) and adds the
-    prefix-non-empty / non-literal requirements so the caller can
-    dispatch to the sorted-key fast path. Returns ``None`` when the
-    predicate shape doesn't apply, when the glob is literal (the
-    Mission 1 hash-probe path already handled it), when regex matching
-    is in effect (prefix analysis of arbitrary regex is not worth the
-    complexity), or when the glob has no fixed prefix (e.g. starts with
-    ``*`` or ``[``).
-    """
-    if regex_match or not isinstance(expr, str):
-        return None
-    key, sep, pattern = expr.partition(delimiter)
-    if not sep or key != "resource_id" or not pattern:
-        return None
-    if delimiter in pattern:
-        return None
-    # Literal globs are already served by the Mission 1 hash probe; we
-    # only want to handle the "prefix + wildcard tail" shape.
-    if _is_literal_glob(pattern):
-        return None
-    prefix = salt.utils.grain_target_cache.fixed_prefix_of(pattern)
-    if not prefix:
-        return None
-    return prefix, pattern
-
-
 def _resource_id_candidates(sr_keys, expr, delimiter, regex_match):
     """
     Narrow ``sr_keys`` to the subset whose id portion matches a
@@ -592,12 +469,6 @@ class CkMinions:
         self.opts = opts
         self.cache = salt.cache.factory(opts)
         self.key = salt.key.get_key(opts)
-        # ``self.registry`` is a lazy property — see :py:meth:`registry`.
-        # Eager instantiation forced :class:`MmapCache` (and thus ``xxhash``)
-        # to load at every ``CkMinions(opts)`` site, including paths that
-        # never target resources (e.g. master startup on a minion-only Salt
-        # install where ``xxhash`` is not bundled in the same site-packages
-        # the daemon resolves at runtime).
         # TODO: this is actually an *auth* check
         if self.opts.get("transport", "zeromq") in salt.transport.TRANSPORTS:
             self.acc = "minions"
@@ -606,12 +477,6 @@ class CkMinions:
 
     @property
     def registry(self):
-        """
-        Process-wide singleton :class:`ResourceRegistry`, materialised on
-        first access. Shared with every other ``CkMinions`` /
-        ``AESFuncs`` collaborator in this process, so the derived-view
-        cache and the mmap handle are reused.
-        """
         return salt.utils.resource_registry.get_registry(self.opts)
 
     @staticmethod
@@ -821,46 +686,6 @@ class CkMinions:
             if not cminions:
                 return {"minions": [], "missing": []}
             minions = set(minions)
-            # Trie fast path for the per-minion ``grains`` bank. Opt-in
-            # via ``opts["enable_grain_trie_index"]``.  The trie covers
-            # every scalar leaf of every cached minion grain dict, so
-            # arbitrary ``<path>:<value>`` and nested predicates are
-            # served without the per-minion pickle-fetch loop below.
-            # ``exact_match=True`` keeps the old behaviour (the trie's
-            # literal path already short-circuits on equality so there
-            # is no separate exact-match dispatch).  Returns ``None``
-            # when the trie cannot authoritatively answer (cap hit,
-            # missing build, shape mismatch); we then fall through to
-            # the legacy loop.
-            if search_type == "grains" and self.opts.get("enable_grain_trie_index"):
-                try:
-                    trie_hits = salt.utils.mmap_trie_index.dispatch_predicate(
-                        self.cache,
-                        "grains",
-                        self.opts,
-                        expr,
-                        delimiter,
-                        regex_match,
-                    )
-                except Exception:  # pylint: disable=broad-except
-                    log.debug(
-                        "mmap_trie_index: grains dispatch failed for expr=%r; "
-                        "falling through to slow path",
-                        expr,
-                        exc_info=True,
-                    )
-                    trie_hits = None
-                if trie_hits is not None:
-                    # Intersect with the starting set so greedy ∩ PKI
-                    # and non-greedy ∩ cached-list semantics are both
-                    # preserved; the trie only knows which minions
-                    # have cached grains, not which are accepted.
-                    filtered = [m for m in trie_hits if m in minions]
-                    return {"minions": filtered, "missing": []}
-            # Track which accepted minions have cache data we can evaluate.
-            # Any accepted minion not present in ``cminions`` has no cache
-            # entry and must be excluded; otherwise grain/pillar targeting
-            # would match every minion whose cache dir is missing (#68976).
             evaluated = set()
             for id_ in cminions:
                 if id_ not in minions:
@@ -968,60 +793,6 @@ class CkMinions:
                     return
             return
 
-        # Sorted-key prefix fast path for ``resource_id:<prefix>*`` style
-        # predicates. Avoids the O(bank-size) ``cache.list()`` + fnmatch
-        # scan below by binary-searching the sorted bank keys and walking
-        # only the prefix range. The in-process cache is keyed by
-        # ``(cachedir, bank)`` and invalidated via a cheap O(1)
-        # generation signal (mmap_cache occupied-count header or bank
-        # directory mtime).
-        prefix_info = _resource_id_prefix_predicate(expr, delimiter, regex_match)
-        if prefix_info is not None:
-            id_prefix, pattern = prefix_info
-            try:
-                sorted_keys = salt.utils.grain_target_cache.get_sorted_keys(
-                    self.cache, bank
-                )
-            except Exception:  # pylint: disable=broad-except
-                log.debug(
-                    "resource_id prefix fast-path: sorted-key cache fetch failed "
-                    "for bank=%r; falling through to linear scan",
-                    bank,
-                    exc_info=True,
-                )
-                sorted_keys = None
-            if sorted_keys is not None:
-                # Bank keys are ``<rtype>:<rid>``; we match against the
-                # id portion. ``<rtype>:`` segments sort lexically, so a
-                # single prefix search across the full sorted-keys list
-                # would miss matches whose rtype differs. Instead we
-                # intersect per rtype so each binary-search range only
-                # covers one type-scoped stride. For a bank with K rtypes
-                # and N keys total, this is O(K * log N + matches).
-                try:
-                    rtypes = salt.utils.resources.enabled_resource_types(self.opts)
-                except Exception:  # pylint: disable=broad-except
-                    rtypes = []
-                if rtypes:
-                    for rtype in rtypes:
-                        scoped = f"{rtype}:{id_prefix}"
-                        for (
-                            sr_key
-                        ) in salt.utils.grain_target_cache.prefix_range_candidates(
-                            sorted_keys, scoped
-                        ):
-                            _rtype, sep2, rid = sr_key.partition(":")
-                            if not sep2 or not rid:
-                                continue
-                            if not fnmatch.fnmatchcase(rid, pattern):
-                                continue
-                            if rid not in seen:
-                                result["minions"].append(rid)
-                                seen.add(rid)
-                    return
-                # No enabled rtypes derivable: fall through to the
-                # linear-scan path below so correctness is preserved.
-
         try:
             srns = list(self.cache.list(bank) or [])
         except Exception:  # pylint: disable=broad-except
@@ -1041,35 +812,6 @@ class CkMinions:
                     result["minions"].append(rid)
                     seen.add(rid)
             return
-
-        # Persistent-trie fast path. Opt-in via
-        # ``opts["enable_grain_trie_index"]``. The trie covers every
-        # scalar leaf across every grain dict in the bank, so nested
-        # predicates (``dns:nameservers:127.0.0.11``) and arbitrary
-        # grain keys are auto-indexed. Returns ``None`` when the trie
-        # cannot authoritatively serve the predicate (cap hit, missing
-        # build, shape mismatch) -- we then fall through to the
-        # per-key fetch loop below.
-        if self.opts.get("enable_grain_trie_index"):
-            try:
-                trie_hits = salt.utils.mmap_trie_index.dispatch_predicate(
-                    self.cache, bank, self.opts, expr, delimiter, regex_match
-                )
-            except Exception:  # pylint: disable=broad-except
-                log.debug(
-                    "mmap_trie_index: dispatch failed for expr=%r; "
-                    "falling through to slow path",
-                    expr,
-                    exc_info=True,
-                )
-                trie_hits = None
-            if trie_hits is not None:
-                for sr_key in trie_hits:
-                    _rtype, _, rid = sr_key.partition(":")
-                    if rid and rid not in seen:
-                        result["minions"].append(rid)
-                        seen.add(rid)
-                return
 
         for srn in srns:
             try:
