@@ -6,38 +6,57 @@ Experimental. The first release must replace Salt in the maintainer's entire hom
 
 Impact (I): 1 cosmetic, 2 convenience, 3 useful capability, 4 major operator or maintenance benefit, 5 foundational or release-critical.
 Effort (E): 1 small isolated change, 2 bounded implementation, 3 multiple components, 4 major subsystem, 5 architectural migration.
-Score = I / E. Select the highest-scoring ready task; dependencies, security fixes and release blockers override score. Estimates are relative, not dates. Split large tasks into testable PRs. All tasks are TODO unless evidence establishes otherwise. Record linked PRs and test results when closing tasks.
+Score = I / E. Complete the reduction phase (Z01, Z04, Z02, Z30, Z31, Z32, Z19, Z15, Z34) before modernization. Within the active phase select the highest-scoring ready task; dependencies, security fixes and release blockers override score. Z00 licensing/provenance can run independently. Estimates are relative, not dates. Split large tasks into testable PRs. All tasks are TODO unless evidence establishes otherwise. Record linked PRs and test results when closing tasks.
+
+## First milestone: reduce Salt, not rewrite it
+
+Start from the current fork and keep its existing runtime working. No Typer, new async transport, POP rewrite or resource contracts are prerequisites. Generate the actual usage inventory locally, establish the small integration baseline, then delete aggressively and extract survivors. The only required CI platform is latest stable Debian with a master and minion. Use disposable test configuration, not production credentials. Keep only tests that certify this path; do not maintain upstream's broad platform matrix.
+
+### First work package
+
+1. Inventory actual formula/pillar roots and extensions locally; capture compiled state calls, templates, schedules, orchestration and runtime/provider dependencies. Do not publish private configuration. Record required, unused and unresolved items.
+2. Pin the current commit as reference and capture footprint metrics. Create minimal Debian master/minion integration fixtures with representative sanitized capabilities. Record the commands and baseline failures.
+3. Remove unsupported tests, CI jobs and unnecessary modules/states/grains/utils and provider dependencies in large coherent batches. Trace indirect imports, loader aliases and virtual providers; verify the retained integration path after each batch.
+4. Move retained provider code to `salt/ext/compat`, including its provider-specific dependency closure; keep only runtime-essential utilities in core. Later extract `salt-compat` as its own installable repository/package.
+5. Remove unused topology and ancillary subsystems; verify reduced core against the same baseline. Report deletion versus relocation and remaining blockers.
 
 ## Ranked backlog
 
+Reduction work is shown first in dependency-aware execution order. Subsequent work is ranked by impact/effort.
+
 | ID | Task | I | E | Score | Depends on | Acceptance criterion |
 |---|---|---:|---:|---:|---|---|
-| Z00 | POP import and licensing | 5 | 1 | 5.00 | — | ext/pop ordinary tracked source, source SHA recorded, Apache-2.0 licensing confirmed by rights holders, third-party notices preserved |
-| Z01 | Inventory fork and required behavior | 5 | 1 | 5.00 | — | Document dependencies, subsystems, test commands, target platforms and sanitized formula/extension requirements |
+| Z01 | Inventory actual infrastructure and runtime closure | 5 | 1 | 5.00 | — | Local capability manifest from actual formulas, compiled states, pillar/render calls, schedules, extensions, virtual providers and transitive dependencies; sanitized fixtures and before-size metrics |
+| Z04 | Minimal Debian master/minion integration harness | 5 | 2 | 2.50 | Z01 | Latest stable Debian, pinned image/release; real authenticated master and minion, representative highstate, pillar isolation, dry run, idempotence and failure tests; use existing runtime initially |
 | Z02 | Local Git formula roots | 4 | 1 | 4.00 | Z01 | Local checkouts serve existing formulas/pillar without GitFS; revisions pinned |
-| Z03 | uv development environment | 5 | 2 | 2.50 | Z01 | Clean checkout installs and runs tests; lock dependencies; verify latest stable Python and ARM support |
-| Z04 | Isolated Salt reference harness | 5 | 2 | 2.50 | Z03 | Disposable authenticated master/minions; ping, state, failure, dry run and idempotence tests in CI |
-| Z05 | Zalt package and Typer CLI | 5 | 2 | 2.50 | Z03,Z04 | Separate entry point/runtime paths; ping/highstate forwarding, structured output, exit codes and reserved-target escape |
+| Z30 | Strip upstream test and CI infrastructure | 5 | 2 | 2.50 | Z04 | Keep only latest stable Debian master/minion integration coverage; remove obsolete platform/packaging matrices and unrelated upstream tests; report removed files |
+| Z31 | Aggressively prune unused provider code | 5 | 3 | 1.67 | Z01,Z04 | Delete unused modules/states/grains/utils and unsupported provider families, including associated tests/dependencies; retain transitive runtime closure; integration gate passes |
+| Z32 | Prune unused non-provider subsystems | 5 | 3 | 1.67 | Z01,Z04 | Remove unused daemon/CLI/packaging integrations and other subsystems after tracing required imports and entry points; integration gate passes |
+| Z19 | Remove obsolete topology and environments | 5 | 3 | 1.67 | Z02,Z04 | Remove syndics, multi-master, GitFS and multiple saltenvs; retain needed single-master/base config behavior |
+| Z15 | Extract retained legacy providers into compatibility boundary | 5 | 3 | 1.67 | Z31 | Move needed execution/state/grain/provider utils to salt/ext/compat; preserve original virtual names, imports, loader semantics and Debian highstates |
+| Z34 | Certify reduction and measure footprint | 5 | 2 | 2.50 | Z15,Z19,Z30,Z31,Z32 | Record net deleted source/files, relocated source, dependency count, installed size and CI scope; focused Debian integration suite passes; maintainer reviews remaining keep list |
+| Z00 | POP import and licensing | 3 | 1 | 3.00 | — | ext/pop is temporary tracked source; record origin SHA and preserve notices; reconcile Apache-2.0 rights before redistribution |
+| Z05 | Zalt package and Typer CLI | 5 | 2 | 2.50 | Z03,Z34 | Separate entry point/runtime paths; ping/highstate, structured output, exit codes and reserved-target escape |
+| Z03 | uv and current stable Python | 4 | 2 | 2.00 | Z34 | Reduced checkout installs reproducibly with uv; lock dependencies; confirm supported Debian architecture(s); remove relenv dependency |
 | Z06 | Configuration and service CLI | 4 | 2 | 2.00 | Z05 | Schema-aware get/set/list/validate, secret masking, idempotent master/minion install/start/stop/status/uninstall |
-| Z07 | POP characterization and integration | 4 | 2 | 2.00 | Z00,Z03 | Existing POP tests run; inspect hub/loader/contracts; local package integrates through uv |
+| Z07 | POP characterization and integration design | 4 | 2 | 2.00 | Z00,Z34 | Characterize imported hub/loader/contracts; design migration into native core; ext/pop not a permanent dependency |
 | Z08 | Default `jinja\|yte` renderer (aio-yte) | 4 | 2 | 2.00 | Z03,Z04 | Run Jinja text preprocessing then aio-yte structured YAML rendering; verify intermediate data types; test native YTE, mixed templates, existing `jinja\|yaml` formulas, renderer overrides and salt:// behavior before changing the default |
 | Z09 | Structured event and audit schema | 4 | 2 | 2.00 | Z04,Z05 | Versioned events with severity, actor, target, correlation, outcome; redaction and authorization tested |
-| Z10 | Compatibility comparison suite | 5 | 3 | 1.67 | Z04,Z05 | Independent equivalent fixtures compare normalized results, final state, requisites and failures |
+| Z10 | Compatibility comparison suite | 5 | 3 | 1.67 | Z04,Z05 | Independent equivalent Debian fixtures compare normalized results, final state, requisites and failures |
 | Z11 | CRUD+List resource contract | 5 | 3 | 1.67 | Z07,Z10 | Typed create/get/update/delete/list, stable resource ID, normalized output, explicit errors, dry-run contract |
 | Z12 | Generic reconciliation | 5 | 3 | 1.67 | Z11 | present/absent/describe; no mutation during dry run; idempotence and failure propagation |
 | Z13 | Agent notification adapter | 3 | 2 | 1.50 | Z09 | Hermes/OpenClaw receives critical events, deduplicates alerts, reports evidence without mutation |
 | Z14 | OS-specific grain packages | 4 | 3 | 1.33 | Z07,Z10 | grain-linux/grain-deb derived from authorized Idem work; platform selection and legacy grain parity |
-| Z15 | Externalize stock execution/state modules | 5 | 4 | 1.25 | Z10,Z12 | Required providers moved into extensions; legacy states resolved through adapters; no required formula regressions |
-| Z16 | Simplify POP hub and replace injected dunders | 5 | 4 | 1.25 | Z07,Z10,Z11 | Native hub interface, explicit contracts, isolated legacy loader; concurrency isolation tested |
+| Z33 | Publish separate salt-compat package | 4 | 3 | 1.33 | Z15,Z03,Z05 | Independently installable legacy extensions, pinned and loader-discoverable; no duplicate provider code in core; legacy formulas work without installed upstream Salt |
+| Z16 | Make POP the native core engine | 5 | 4 | 1.25 | Z07,Z10,Z11,Z34 | Integrate simplified hub, discovery and contracts into the core; retire temporary ext/pop boundary; isolate legacy dunders; concurrency isolation tested |
 | Z17 | Async master/minion runtime | 5 | 4 | 1.25 | Z10,Z16 | Native asyncio, uvloop where supported; authenticated request/reply, cancellation, bounded concurrency and reconnect tests |
 | Z18 | Async event delivery | 5 | 4 | 1.25 | Z09,Z17 | Authorized subscriptions, backpressure, delivery semantics, replay and slow-consumer tests; transport decision documented |
-| Z19 | Remove obsolete topology and environments | 4 | 4 | 1.00 | Z02,Z10,Z15 | Remove syndics/multi-master/GitFS/saltenvs after required behavior certified; accept legacy base configuration |
 | Z20 | Secure dynamic extension provisioning | 4 | 4 | 1.00 | Z14,Z16,Z17 | Select platform-specific dependencies, pin/verify artifacts, isolate environments, support rollback |
 | Z21 | Docker resources and managed endpoints | 3 | 3 | 1.00 | Z12,Z17 | Discover containers, expose authorized addressable endpoints and manage lifecycle via contracts |
 | Z22 | Tailscale resource extension | 3 | 3 | 1.00 | Z12 | CRUD/list against mocked or dedicated test tailnet; no production credentials |
 | Z23 | Resource inventory, drift and health | 4 | 4 | 1.00 | Z12,Z14,Z18 | Desired/actual state, service status, package updates, timestamps, stale data and evidence |
 | Z24 | Repository maintenance automation | 3 | 3 | 1.00 | Z04 | Dedicated agent identity, dependency/CI monitoring, issues and PRs; no self-merge or production deployments |
-| Z25 | Migration and rollback | 5 | 5 | 1.00 | Z15,Z17,Z19,Z20 | Existing config, keys and formulas migrate safely; separate runtime paths, coexistence and rollback tested |
+| Z25 | Migration and rollback | 5 | 5 | 1.00 | Z15,Z17,Z19,Z20,Z33 | Existing config, keys and formulas migrate safely; separate runtime paths, coexistence and rollback tested |
 | Z26 | Whole-lab beta certification | 5 | 5 | 1.00 | Z18,Z23,Z25 | Maintainer-approved beta and home-lab parity; no dependency on installed Salt; release evidence |
 | Z27 | Open-source dashboard foundation | 3 | 4 | 0.75 | Z09,Z23 | Evaluate existing dashboard bases; show minions, expected services, drift, updates, jobs and agent audit |
 | Z28 | AI-assisted provisioning and remediation plans | 3 | 4 | 0.75 | Z13,Z18,Z23 | Agent can investigate, preview and propose changes; explicit authorization and audit for mutations |
@@ -45,7 +64,8 @@ Score = I / E. Select the highest-scoring ready task; dependencies, security fix
 
 ## Release gates
 
-- Foundation: Z00–Z05 as applicable; CI provides reproducible baseline.
+- Reduction: Z34 passes before modernization; one Debian master/minion integration suite, no upstream matrix.
+- Foundation: Z03, Z05, Z10 and Z33 establish reproducible install, CLI, compatibility and external package boundaries.
 - Core: resource contracts, generic states, POP integration, compatibility and async runtime certified.
 - Operations: event/audit interfaces, provisioning, inventory, migration and rollback verified.
 - First release: Z26 passes; maintainer authorizes production use. Dashboard, autonomous maintenance and language experiments do not block the first release unless the maintainer changes scope.
@@ -54,6 +74,6 @@ Score = I / E. Select the highest-scoring ready task; dependencies, security fix
 
 Apache-2.0 is the intended project license. Existing third-party rights and notices must be honored; do not assume a license change is valid for code not owned by the maintainer.
 
-Python-first, with optional measured Cython/Rust experiments. Do not replace secure transport or cryptography without a reviewed design. Preserve compatibility via adapters rather than requiring all legacy extensions to adopt native contracts. Keep operational secrets and real infrastructure details outside this public repository.
+Reduction-first; Python-first modernization only after the reduction gate, with optional measured Cython/Rust experiments. Do not replace secure transport or cryptography without a reviewed design. Preserve compatibility via adapters rather than requiring all legacy extensions to adopt native contracts. Keep operational secrets and real infrastructure details outside this public repository.
 
 AI agents should observe and alert first. Every mutation must be authorized, deterministic and auditable. Production changes are outside contributor authority.

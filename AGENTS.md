@@ -11,8 +11,9 @@ Read [ROADMAP.md](ROADMAP.md) before selecting work. This charter defines enduri
 ## Architecture
 
 - Preserve authenticated persistent minions, one master, remote execution, declarative states, requisites, pillar isolation and local formula roots.
-- Minimize core functionality. Externalize execution modules, platform-specific grains and legacy state adapters. Remove syndics, multi-master, GitFS and multiple saltenvs once required behavior is certified.
-- Maintain POP-derived source in ext/pop as first-class tracked code, with provenance and licensing preserved. Simplify the hub and explicit plugin contracts; isolate legacy Salt dunders in compatibility adapters.
+- Reduce first, redesign second. The initial engineering objective is aggressive deletion of all code not required by the maintainer's actual infrastructure or the retained master/minion runtime. Unsupported platforms, providers, topologies, packaging and test infrastructure are intentional removal targets, not compatibility obligations.
+- Retain only required legacy execution modules, states, grains and their provider-specific utility dependency closure. Move them to a temporary `salt/ext/compat` boundary, preserving loader behavior; ultimately extract an independently installable `salt-compat` package. Keep shared runtime utilities in core only when demonstrably needed. Remove syndics, multi-master, GitFS and multiple saltenvs in the reduction phase, with necessary single-root/base compatibility.
+- `ext/pop` is a temporary source import, not the target architecture. POP must eventually become the fundamental Zalt plugin/runtime engine, with a simplified hub and explicit contracts. Preserve provenance and licensing; isolate legacy Salt dunders in compatibility adapters. Do not begin the POP rewrite before the reduction gate.
 - Native resources expose create, get, update, delete and list with standardized schemas. A generic state implementation provides present, absent and describe. Preserve imperative calls, idempotence and nonmutating dry runs.
 - Prefer current stable Python, uv-managed reproducible environments, native asyncio and uvloop where supported. Isolate blocking operations. Evaluate Cython or Rust with measured evidence; do not invent cryptography.
 - Use Typer for a unified zalt CLI, including master/minion service lifecycle, key management, configuration get/set and Salt-style remote execution. Provide an explicit exec escape for reserved target names.
@@ -22,13 +23,21 @@ Read [ROADMAP.md](ROADMAP.md) before selecting work. This charter defines enduri
 ## Contributor and agent workflow
 
 1. Inspect code, git status, existing issues and roadmap dependencies. Select one ready task; reference its ID in the PR.
-2. Establish baseline behavior and add regression tests before changing it. Reuse relevant upstream tests.
+2. Establish a small Debian master/minion integration baseline. Remove unrelated upstream tests and CI matrices with their unsupported features. Prefer direct integration evidence over maintaining upstream's general-purpose test infrastructure.
 3. Work on a focused branch. Preserve unrelated changes, copyright, licenses and provenance. Never import proprietary code or secrets.
-4. Prefer simple implementations and deletion over unnecessary abstraction. Do not delete required behavior without a tested replacement or an explicitly approved compatibility break.
+4. Default to deletion of out-of-scope features. Preserve required behavior and its transitive dependencies using the infrastructure usage manifest, loader resolution and integration evidence. Do not keep features solely because upstream shipped them.
 5. Write readable typed Python for new public APIs, clear errors and structured logs. Follow repository formatting and lint conventions. Do not block the event loop.
-6. Run relevant unit, integration, lint and packaging checks. Report exact commands, results, skips and blockers. Never invent passing tests, weaken assertions to conceal regressions or silently swallow failures.
+6. The only required test platform is the latest stable Debian, with a real master and minion. Run the focused integration suite; narrowly scoped local diagnostics or unit tests are optional, not a separate CI matrix. Report exact commands, results, skips and blockers. Never invent passing tests, weaken assertions to conceal regressions or silently swallow failures.
 7. Update documentation and roadmap status with evidence. Submit a focused PR describing motivation, tests, compatibility implications and rollback. Do not self-merge, force-push shared branches or deploy without authorization.
 8. Keep decisions reviewable. Record significant architectural tradeoffs in docs; do not treat speculative roadmap items as approved implementations.
+
+## Reduction rules
+
+- Inventory actual top files, compiled low/high states, pillar/render calls, orchestration, scheduled jobs, beacons, custom extensions and indirect module/util imports. A text search alone does not prove a plugin unused. Resolve virtual providers, dunder calls, dynamic dispatch and transitive imports; keep unresolved required paths until investigated.
+- The inventory is generated locally from the maintainer's actual formula and configuration roots. Never publish secrets, host identifiers, private formula contents, or raw pillar data. Commit only sanitized capability requirements and synthetic fixtures.
+- Measure before/after tracked files, source LOC by component, runtime dependency count, installed size and CI scope. Report net deletion separately from relocation into compatibility code. Do not set arbitrary LOC targets that compromise correctness.
+- Keep the existing master/minion behavior working while reducing. No new transport, Typer, POP rewrite or resource contract is a prerequisite for pruning.
+- CI targets the latest stable Debian release, pinned reproducibly. No Windows/macOS/other distro matrices, upstream release packaging matrices, or broad upstream test suites. Exercise the supported master/minion path; retain authentication, pillar isolation, failure and dry-run checks within that suite.
 
 ## Security boundaries
 
