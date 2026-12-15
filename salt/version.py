@@ -798,7 +798,6 @@ def dependency_information(include_salt_cloud=False):
         ("ZMQ", "zmq", "zmq_version"),
         ("Mako", "mako", "__version__"),
         ("Tornado", "tornado", "version"),
-        ("timelib", "timelib", "version"),
         ("dateutil", "dateutil", "__version__"),
         ("pygit2", "pygit2", "__version__"),
         ("libgit2", "pygit2", "LIBGIT2_VERSION"),

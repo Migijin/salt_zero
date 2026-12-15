@@ -379,7 +379,6 @@ from pathlib import Path
 import salt.loader
 import salt.payload
 import salt.utils.data
-import salt.utils.dateutils
 import salt.utils.dictdiffer
 import salt.utils.dictupdate
 import salt.utils.files
@@ -5347,7 +5346,7 @@ def retention_schedule(name, retain, strptime_format=None, timezone=None):
     def get_file_time_from_strptime(f):
         try:
             ts = datetime.strptime(f, strptime_format)
-            ts_epoch = salt.utils.dateutils.total_seconds(ts - beginning_of_unix_time)
+            ts_epoch = (ts - beginning_of_unix_time).total_seconds()
             return (ts, ts_epoch)
         except ValueError:
             # Files which don't match the pattern are not relevant files.

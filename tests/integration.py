@@ -18,9 +18,13 @@ import salt.client
 import salt.config
 import salt.key
 import salt.loader
+import salt.utils.dateutils
 
 
 def exercise(root: Path, children: list) -> None:
+    assert salt.utils.dateutils.strftime("2002/12/25") == "2002-12-25"
+    assert salt.utils.dateutils.strftime("2025-12-31T15:01:02") == "2025-12-31"
+    assert salt.utils.dateutils.date_cast("1040814000").timestamp() == 1040814000
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
         {"cluster_id": "demo"},
