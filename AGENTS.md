@@ -20,6 +20,13 @@ Read [ROADMAP.md](ROADMAP.md) before selecting work. This charter defines enduri
 - The intended default renderer is `jinja|yte`, powered by aio-yte. Run Jinja text preprocessing first, then aio-yte structured YAML rendering; test the stage boundary before switching defaults; preserve existing `jinja|yaml` formulas, renderer overrides and salt:// compatibility. Keep Salt and Zalt runtime paths separate during migration.
 - Provide structured events, resource inventory, health, drift and audit history for dashboards and agents. Alert users through Hermes or OpenClaw first; mutations require explicit authorization.
 
+## Supported platforms and resource scope
+
+- A single master runs on Debian-based Linux (Debian, Ubuntu and Debian-derived Raspberry Pi OS). Native minions are limited to these Debian-based systems, macOS and Windows. Keep needed shared POSIX/Linux functionality, but delete other OS-specific implementations and branches. This is a support target, not a claim that every retained platform has been certified.
+- Preserve Salt resources as a first-class capability, including resource registration, type and ID lookup, resource grains, managing-minion relationships, compound T@ targeting and existing extension interfaces. Managing external systems through resource providers does not require native minion support on those systems.
+- Remove beacons, reactors, engines and their residual dispatch/configuration paths; preserve the event bus, required scheduled jobs, mine and job results. No new platform test matrix: only latest stable Debian master/minion integration CI is required.
+- Keep only grains consumed by the actual infrastructure, required runtime, provider selection, targeting and external extensions. Inventory keys and their producers/consumers, including dynamic access, virtual providers and resource grains. Delete unused collectors and unnecessary output keys within retained collectors. Preserve the types and semantics of retained keys. Do not equate an absent literal formula reference with lack of use.
+
 ## Adapter-first resource providers
 
 - Wrap existing, maintained CLI tools, APIs or SDKs rather than reimplementing their functionality. Zalt owns resource contracts, reconciliation, orchestration and normalized results; the underlying tool owns its domain behavior.
