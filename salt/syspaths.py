@@ -18,13 +18,9 @@ import os
 import os.path
 import sys
 
-import salt.utils.platform
 import salt.utils.win_reg
 
-if salt.utils.platform.is_junos():
-    __PLATFORM = "junos"
-else:
-    __PLATFORM = sys.platform.lower()
+__PLATFORM = sys.platform.lower()
 
 missing_vars_warning = True
 log = logging.getLogger(__name__)
@@ -37,15 +33,10 @@ EXPECTED_VARIABLES = (
     "BASE_FILE_ROOTS_DIR",
     "HOME_DIR",
     "BASE_PILLAR_ROOTS_DIR",
-    "BASE_THORIUM_ROOTS_DIR",
     "BASE_MASTER_ROOTS_DIR",
     "LIB_STATE_DIR",
     "LOGS_DIR",
     "PIDFILE_DIR",
-    "SPM_PARENT_PATH",
-    "SPM_FORMULA_PATH",
-    "SPM_PILLAR_PATH",
-    "SPM_REACTOR_PATH",
     "SHARE_DIR",
 )
 
@@ -79,8 +70,6 @@ __THIS_FILE = __file__
 
 # These values are always relative to salt's installation directory
 INSTALL_DIR = os.path.dirname(os.path.realpath(__THIS_FILE))
-CLOUD_DIR = os.path.join(INSTALL_DIR, "cloud")
-BOOTSTRAP = os.path.join(CLOUD_DIR, "deploy", "bootstrap-salt.sh")
 
 
 def _get_windows_root_dir():
@@ -125,14 +114,6 @@ CONFIG_DIR = __generated_syspaths.CONFIG_DIR
 if CONFIG_DIR is None:
     if __PLATFORM.startswith("win"):
         CONFIG_DIR = os.path.join(ROOT_DIR, "conf")
-    elif "freebsd" in __PLATFORM:
-        CONFIG_DIR = os.path.join(ROOT_DIR, "usr", "local", "etc", "salt")
-    elif "junos" in __PLATFORM:
-        CONFIG_DIR = os.path.join(ROOT_DIR, "var", "local", "salt", "etc")
-    elif "netbsd" in __PLATFORM:
-        CONFIG_DIR = os.path.join(ROOT_DIR, "usr", "pkg", "etc", "salt")
-    elif "sunos5" in __PLATFORM:
-        CONFIG_DIR = os.path.join(ROOT_DIR, "opt", "local", "etc", "salt")
     else:
         CONFIG_DIR = os.path.join(ROOT_DIR, "etc", "salt")
 
@@ -140,30 +121,16 @@ SHARE_DIR = __generated_syspaths.SHARE_DIR
 if SHARE_DIR is None:
     if __PLATFORM.startswith("win"):
         SHARE_DIR = os.path.join(ROOT_DIR, "share")
-    elif "freebsd" in __PLATFORM:
-        SHARE_DIR = os.path.join(ROOT_DIR, "usr", "local", "share", "salt")
-    elif "junos" in __PLATFORM:
-        SHARE_DIR = os.path.join(ROOT_DIR, "var", "local", "salt", "share")
-    elif "netbsd" in __PLATFORM:
-        SHARE_DIR = os.path.join(ROOT_DIR, "usr", "share", "salt")
-    elif "sunos5" in __PLATFORM:
-        SHARE_DIR = os.path.join(ROOT_DIR, "usr", "share", "salt")
     else:
         SHARE_DIR = os.path.join(ROOT_DIR, "usr", "share", "salt")
 
 CACHE_DIR = __generated_syspaths.CACHE_DIR
 if CACHE_DIR is None:
-    if "junos" in __PLATFORM:
-        CACHE_DIR = os.path.join(ROOT_DIR, "var", "local", "salt", "cache")
-    else:
-        CACHE_DIR = os.path.join(ROOT_DIR, "var", "cache", "salt")
+    CACHE_DIR = os.path.join(ROOT_DIR, "var", "cache", "salt")
 
 SOCK_DIR = __generated_syspaths.SOCK_DIR
 if SOCK_DIR is None:
-    if "junos" in __PLATFORM:
-        SOCK_DIR = os.path.join(ROOT_DIR, "var", "local", "salt", "run")
-    else:
-        SOCK_DIR = os.path.join(ROOT_DIR, "var", "run", "salt")
+    SOCK_DIR = os.path.join(ROOT_DIR, "var", "run", "salt")
 
 SRV_ROOT_DIR = __generated_syspaths.SRV_ROOT_DIR
 if SRV_ROOT_DIR is None:
@@ -177,9 +144,6 @@ BASE_PILLAR_ROOTS_DIR = __generated_syspaths.BASE_PILLAR_ROOTS_DIR
 if BASE_PILLAR_ROOTS_DIR is None:
     BASE_PILLAR_ROOTS_DIR = os.path.join(SRV_ROOT_DIR, "pillar")
 
-BASE_THORIUM_ROOTS_DIR = __generated_syspaths.BASE_THORIUM_ROOTS_DIR
-if BASE_THORIUM_ROOTS_DIR is None:
-    BASE_THORIUM_ROOTS_DIR = os.path.join(SRV_ROOT_DIR, "thorium")
 
 BASE_MASTER_ROOTS_DIR = __generated_syspaths.BASE_MASTER_ROOTS_DIR
 if BASE_MASTER_ROOTS_DIR is None:
@@ -195,26 +159,7 @@ if LOGS_DIR is None:
 
 PIDFILE_DIR = __generated_syspaths.PIDFILE_DIR
 if PIDFILE_DIR is None:
-    if "junos" in __PLATFORM:
-        PIDFILE_DIR = os.path.join(ROOT_DIR, "var", "local", "salt", "run")
-    else:
-        PIDFILE_DIR = os.path.join(ROOT_DIR, "var", "run")
-
-SPM_PARENT_PATH = __generated_syspaths.SPM_PARENT_PATH
-if SPM_PARENT_PATH is None:
-    SPM_PARENT_PATH = os.path.join(SRV_ROOT_DIR, "spm")
-
-SPM_FORMULA_PATH = __generated_syspaths.SPM_FORMULA_PATH
-if SPM_FORMULA_PATH is None:
-    SPM_FORMULA_PATH = os.path.join(SPM_PARENT_PATH, "salt")
-
-SPM_PILLAR_PATH = __generated_syspaths.SPM_PILLAR_PATH
-if SPM_PILLAR_PATH is None:
-    SPM_PILLAR_PATH = os.path.join(SPM_PARENT_PATH, "pillar")
-
-SPM_REACTOR_PATH = __generated_syspaths.SPM_REACTOR_PATH
-if SPM_REACTOR_PATH is None:
-    SPM_REACTOR_PATH = os.path.join(SPM_PARENT_PATH, "reactor")
+    PIDFILE_DIR = os.path.join(ROOT_DIR, "var", "run")
 
 HOME_DIR = __generated_syspaths.HOME_DIR
 if HOME_DIR is None:
@@ -231,15 +176,8 @@ __all__ = [
     "BASE_FILE_ROOTS_DIR",
     "BASE_PILLAR_ROOTS_DIR",
     "BASE_MASTER_ROOTS_DIR",
-    "BASE_THORIUM_ROOTS_DIR",
     "LIB_STATE_DIR",
     "LOGS_DIR",
     "PIDFILE_DIR",
     "INSTALL_DIR",
-    "CLOUD_DIR",
-    "BOOTSTRAP",
-    "SPM_PARENT_PATH",
-    "SPM_FORMULA_PATH",
-    "SPM_PILLAR_PATH",
-    "SPM_REACTOR_PATH",
 ]

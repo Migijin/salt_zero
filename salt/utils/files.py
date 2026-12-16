@@ -595,14 +595,14 @@ def flopen(*args, **kwargs):
     writing = "wa"
     with fopen(filename, *args, **kwargs) as f_handle:
         try:
-            if is_fcntl_available(check_sunos=True):
+            if is_fcntl_available():
                 lock_type = fcntl.LOCK_SH
                 if args and any([write in args[0] for write in writing]):
                     lock_type = fcntl.LOCK_EX
                 fcntl.flock(f_handle.fileno(), lock_type)
             yield f_handle
         finally:
-            if is_fcntl_available(check_sunos=True):
+            if is_fcntl_available():
                 fcntl.flock(f_handle.fileno(), fcntl.LOCK_UN)
 
 
@@ -764,16 +764,7 @@ def is_empty(filename):
         return False
 
 
-def is_fcntl_available(check_sunos=False):
-    """
-    Simple function to check if the ``fcntl`` module is available or not.
-
-    If ``check_sunos`` is passed as ``True`` an additional check to see if host is
-    SunOS is also made. For additional information see:
-    https://github.com/saltstack/salt/commit/bed877f8bd5c
-    """
-    if check_sunos and salt.utils.platform.is_sunos():
-        return False
+def is_fcntl_available():
     return HAS_FCNTL
 
 

@@ -121,6 +121,9 @@ def salt_master():
     _pin_multiprocessing_fork()
 
     import salt.cli.daemons
+    import salt.utils.platform
+
+    salt.utils.platform.validate_host("master")
 
     # Fix for setuptools generated scripts, so that it will
     # work with multiprocessing fork emulation.
@@ -213,6 +216,7 @@ def salt_minion():
     import salt.utils.debug
     import salt.utils.platform
     import salt.utils.process
+    salt.utils.platform.validate_host("minion")
 
     salt.utils.debug.enable_sigusr1_handler()
 

@@ -830,17 +830,12 @@ def _interfaces_ifconfig(out):
 
     piface = re.compile(r"^([^\s:]+)")
     pmac = re.compile(".*?(?:HWaddr|ether|address:|lladdr) ([0-9a-fA-F:]+)")
-    if salt.utils.platform.is_sunos():
-        pip = re.compile(r".*?(?:inet\s+)([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)(.*)")
-        pip6 = re.compile(".*?(?:inet6 )([0-9a-fA-F:]+)")
-        pmask6 = re.compile(r".*?(?:inet6 [0-9a-fA-F:]+/(\d+)).*")
-    else:
-        pip = re.compile(r".*?(?:inet addr:|inet [^\d]*)(.*?)\s")
-        pip6 = re.compile(".*?(?:inet6 addr: (.*?)/|inet6 )([0-9a-fA-F:]+)")
-        pmask6 = re.compile(
-            r".*?(?:inet6 addr: [0-9a-fA-F:]+/(\d+)|prefixlen (\d+))(?:"
-            r" Scope:([a-zA-Z]+)| scopeid (0x[0-9a-fA-F]))?"
-        )
+    pip = re.compile(r".*?(?:inet addr:|inet [^\d]*)(.*?)\s")
+    pip6 = re.compile(".*?(?:inet6 addr: (.*?)/|inet6 )([0-9a-fA-F:]+)")
+    pmask6 = re.compile(
+        r".*?(?:inet6 addr: [0-9a-fA-F:]+/(\d+)|prefixlen (\d+))(?:"
+        r" Scope:([a-zA-Z]+)| scopeid (0x[0-9a-fA-F]))?"
+    )
     pmask = re.compile(r".*?(?:Mask:|netmask )(?:((?:0x)?[0-9a-fA-F]{8})|([\d\.]+))")
     pupdown = re.compile("UP")
     pbcast = re.compile(r".*?(?:Bcast:|broadcast )([\d\.]+)")
@@ -860,11 +855,6 @@ def _interfaces_ifconfig(out):
                 iface = miface.group(1)
             if mmac:
                 data["hwaddr"] = mmac.group(1)
-                if salt.utils.platform.is_sunos():
-                    expand_mac = []
-                    for chunk in data["hwaddr"].split(":"):
-                        expand_mac.append(f"0{chunk}" if len(chunk) < 2 else f"{chunk}")
-                    data["hwaddr"] = ":".join(expand_mac)
             if mip:
                 if "inet" not in data:
                     data["inet"] = list()
@@ -893,18 +883,12 @@ def _interfaces_ifconfig(out):
                 mmask6 = pmask6.match(line)
                 if mmask6:
                     addr_obj["prefixlen"] = mmask6.group(1) or mmask6.group(2)
-                    if not salt.utils.platform.is_sunos():
-                        ipv6scope = mmask6.group(3) or mmask6.group(4)
-                        addr_obj["scope"] = (
-                            ipv6scope.lower() if ipv6scope is not None else ipv6scope
-                        )
+                    ipv6scope = mmask6.group(3) or mmask6.group(4)
+                    addr_obj["scope"] = (
+                        ipv6scope.lower() if ipv6scope is not None else ipv6scope
+                    )
                 # SunOS sometimes has ::/0 as inet6 addr when using addrconf
-                if (
-                    not salt.utils.platform.is_sunos()
-                    or addr_obj["address"] != "::"
-                    and addr_obj["prefixlen"] != 0
-                ):
-                    data["inet6"].append(addr_obj)
+                data["inet6"].append(addr_obj)
         data["up"] = updown
         if iface in ret:
             # SunOS optimization, where interfaces occur twice in 'ifconfig -a'
@@ -961,92 +945,24 @@ def linux_interfaces():
             stderr=subprocess.STDOUT,
         ).communicate()[0]
         ifaces = _interfaces_ifconfig(salt.utils.stringutils.to_str(cmd))
+    else:
+        # Minimal Debian images may have neither networking CLI.
+        import psutil
+
+        stats = psutil.net_if_stats()
+        for name, addresses in psutil.net_if_addrs().items():
+            iface = {"up": name in stats and stats[name].isup}
+            for addr in addresses:
+                if addr.family == psutil.AF_LINK:
+                    iface["hwaddr"] = addr.address
+                elif addr.family in (socket.AF_INET, socket.AF_INET6):
+                    key = "inet" if addr.family == socket.AF_INET else "inet6"
+                    entry = {"address": addr.address.split("%")[0], "netmask": addr.netmask}
+                    if addr.broadcast:
+                        entry["broadcast"] = addr.broadcast
+                    iface.setdefault(key, []).append(entry)
+            ifaces[name] = iface
     return ifaces
-
-
-def _junos_interfaces_ifconfig(out):  # pragma: no cover
-    """
-    Uses ifconfig to return a dictionary of interfaces with various information
-    about each (up/down state, ip address, netmask, and hwaddr)
-    """
-    ret = dict()
-
-    piface = re.compile(r"^([^\s:]+)")
-    pmac = re.compile("curr media .*? ([0-9a-f:]+)")
-
-    pip = re.compile(
-        r".*?inet\s*(primary)*\s+mtu"
-        r" (\d+)\s+local=[^\d]*(.*?)\s{0,40}dest=[^\d]*(.*?)\/([\d]*)\s{0,40}bcast=((?:[0-9]{1,3}\.){3}[0-9]{1,3})"
-    )
-    pip6 = re.compile(
-        r".*?inet6 mtu [^\d]+\s{0,40}local=([0-9a-f:]+)%([a-zA-Z0-9]*)/([\d]*)\s"
-    )
-
-    pupdown = re.compile("UP")
-    pbcast = re.compile(r".*?broadcast ([\d\.]+)")
-
-    groups = re.compile("\r?\n(?=\\S)").split(out)
-    for group in groups:
-        data = dict()
-        iface = ""
-        updown = False
-        primary = False
-        for line in group.splitlines():
-            miface = piface.match(line)
-            mmac = pmac.match(line)
-            mip = pip.match(line)
-            mip6 = pip6.match(line)
-            mupdown = pupdown.search(line)
-            if miface:
-                iface = miface.group(1)
-            if mmac:
-                data["hwaddr"] = mmac.group(1)
-            if mip:
-                if "primary" in data:
-                    primary = True
-                if "inet" not in data:
-                    data["inet"] = list()
-                if mip.group(2):
-                    data["mtu"] = int(mip.group(2))
-                addr_obj = dict()
-                addr_obj["address"] = mip.group(3)
-                mmask = mip.group(5)
-                if mip.group(5):
-                    addr_obj["netmask"] = cidr_to_ipv4_netmask(mip.group(5))
-                mbcast = pbcast.match(line)
-                if mbcast:
-                    addr_obj["broadcast"] = mbcast.group(1)
-                data["inet"].append(addr_obj)
-            if mupdown:
-                updown = True
-            if mip6:
-                if "inet6" not in data:
-                    data["inet6"] = list()
-                addr_obj = dict()
-                addr_obj["address"] = mip6.group(1)
-                mmask6 = mip6.group(3)
-                addr_obj["scope"] = mip6.group(2)
-                addr_obj["prefixlen"] = mip6.group(3)
-                data["inet6"].append(addr_obj)
-        data["up"] = updown
-        ret[iface] = data
-        del data
-    return ret
-
-
-def junos_interfaces():  # pragma: no cover
-    """
-    Obtain interface information for Junos; ifconfig
-    output diverged from other BSD variants (Netmask is now part of the
-    address)
-    """
-    ifconfig_path = salt.utils.path.which("ifconfig")
-    cmd = subprocess.Popen(
-        [ifconfig_path, "-a"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    ).communicate()[0]
-    return _junos_interfaces_ifconfig(salt.utils.stringutils.to_str(cmd))
 
 
 def _interfaces_ipconfig(out):
@@ -1116,8 +1032,6 @@ def interfaces():
     """
     if salt.utils.platform.is_windows():
         return win_interfaces()
-    elif salt.utils.platform.is_junos():
-        return junos_interfaces()
     else:
         return linux_interfaces()
 

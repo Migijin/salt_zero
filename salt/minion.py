@@ -628,7 +628,7 @@ def service_name():
     """
     Return the proper service name based on platform
     """
-    return "salt_minion" if "bsd" in sys.platform else "salt-minion"
+    return 'salt-minion'
 
 
 # The loaders a threaded job needs from one MinionBase.gen_modules() call. They

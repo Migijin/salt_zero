@@ -3,15 +3,13 @@ Functions for identifying which platform a machine is
 """
 
 import builtins
-import contextlib
 import functools
 import multiprocessing
 import os
 import platform
-import subprocess
 import sys
 
-import distro
+import re
 
 # This is a work around for salt-ssh support
 if not hasattr(builtins, "__salt_system_encoding__"):
@@ -49,21 +47,82 @@ def real_memoize(func):
     return _wrapper
 
 
+try:
+    # pylint: disable=no-name-in-module
+    from platform import freedesktop_os_release as _freedesktop_os_release
+
+except ImportError:  # Define freedesktop_os_release for Python < 3.10
+
+    def _parse_os_release(*os_release_files):
+        """
+        Parse os-release and return a parameter dictionary
+
+        This function will behave identical to
+        platform.freedesktop_os_release() from Python >= 3.10, if
+        called with ("/etc/os-release", "/usr/lib/os-release").
+
+        See http://www.freedesktop.org/software/systemd/man/os-release.html
+        for specification of the file format.
+        """
+        # These fields are mandatory fields with well-known defaults
+        # in practice all Linux distributions override NAME, ID, and PRETTY_NAME.
+        ret = {"NAME": "Linux", "ID": "linux", "PRETTY_NAME": "Linux"}
+
+        errno = None
+        for filename in os_release_files:
+            try:
+                with open(filename, encoding="utf-8") as ifile:
+                    regex = re.compile("^([\\w]+)=(?:'|\")?(.*?)(?:'|\")?$")
+                    for line in ifile:
+                        match = regex.match(line.strip())
+                        if match:
+                            # Shell special characters ("$", quotes, backslash,
+                            # backtick) are escaped with backslashes
+                            ret[match.group(1)] = re.sub(
+                                r'\\([$"\'\\`])', r"\1", match.group(2)
+                            )
+                break
+            except OSError as error:
+                errno = error.errno
+        else:
+            raise OSError(
+                errno, "Unable to read files {}".format(", ".join(os_release_files))
+            )
+
+        return ret
+
+    def _freedesktop_os_release():
+        return _parse_os_release("/etc/os-release", "/usr/lib/os-release")
+
+
 def linux_distribution(full_distribution_name=True):
-    """
-    Simple function to return information about the OS distribution (id_name, version, codename).
-    """
-    if full_distribution_name:
-        distro_name = distro.name()
-    else:
-        distro_name = distro.id()
-    # Empty string fallbacks
-    distro_version = distro_codename = ""
-    with contextlib.suppress(subprocess.CalledProcessError):
-        distro_version = distro.version(best=True)
-    with contextlib.suppress(subprocess.CalledProcessError):
-        distro_codename = distro.codename()
-    return distro_name, distro_version, distro_codename
+    try:
+        data = _freedesktop_os_release()
+    except OSError:
+        return "", "", ""
+    key = "NAME" if full_distribution_name else "ID"
+    return (
+        data.get(key, ""),
+        data.get("VERSION_ID", ""),
+        data.get("VERSION_CODENAME", ""),
+    )
+
+
+def native_os(kernel: str, distribution: str, role: str) -> str:
+    """Identify a native daemon host. External resources have no such restriction."""
+    if kernel == "Linux":
+        names = {"debian": "Debian", "ubuntu": "Ubuntu", "raspbian": "Raspbian"}
+        if distribution in names:
+            return names[distribution]
+    elif role == "minion" and kernel in ("Darwin", "Windows"):
+        return "MacOS" if kernel == "Darwin" else "Windows"
+    raise SystemExit(f"Unsupported {role} platform {kernel} {distribution}")
+
+
+def validate_host(role: str) -> None:
+    kernel = platform.system()
+    distribution = linux_distribution(False)[0] if kernel == "Linux" else ""
+    native_os(kernel, distribution, role)
 
 
 @real_memoize
@@ -89,143 +148,6 @@ def is_darwin():
     Simple function to return if a host is Darwin (macOS) or not
     """
     return sys.platform.startswith("darwin")
-
-
-@real_memoize
-def is_sunos():
-    """
-    Simple function to return if host is SunOS or not
-    """
-    return sys.platform.startswith("sunos")
-
-
-@real_memoize
-def is_smartos():
-    """
-    Simple function to return if host is SmartOS (Illumos) or not
-    """
-    if not is_sunos():
-        return False
-    else:
-        return os.uname()[3].startswith("joyent_")
-
-
-@real_memoize
-def is_smartos_globalzone():
-    """
-    Function to return if host is SmartOS (Illumos) global zone or not
-    """
-    if not is_smartos():
-        return False
-    else:
-        try:
-            zonename_proc = subprocess.Popen(
-                ["zonename"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-            zonename_output = (
-                zonename_proc.communicate()[0].strip().decode(__salt_system_encoding__)
-            )
-            zonename_retcode = zonename_proc.poll()
-        except OSError:
-            return False
-        if zonename_retcode:
-            return False
-        if zonename_output == "global":
-            return True
-
-        return False
-
-
-@real_memoize
-def is_smartos_zone():
-    """
-    Function to return if host is SmartOS (Illumos) and not the gz
-    """
-    if not is_smartos():
-        return False
-    else:
-        try:
-            zonename_proc = subprocess.Popen(
-                ["zonename"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-            )
-            zonename_output = (
-                zonename_proc.communicate()[0].strip().decode(__salt_system_encoding__)
-            )
-            zonename_retcode = zonename_proc.poll()
-        except OSError:
-            return False
-        if zonename_retcode:
-            return False
-        if zonename_output == "global":
-            return False
-
-        return True
-
-
-@real_memoize
-def is_junos():
-    """
-    Simple function to return if host is Junos or not
-    """
-    return sys.platform.startswith("freebsd") and os.uname().release.startswith("JNPR")
-
-
-@real_memoize
-def is_freebsd():
-    """
-    Simple function to return if host is FreeBSD or not
-    """
-    return sys.platform.startswith("freebsd")
-
-
-@real_memoize
-def is_netbsd():
-    """
-    Simple function to return if host is NetBSD or not
-    """
-    return sys.platform.startswith("netbsd")
-
-
-@real_memoize
-def is_openbsd():
-    """
-    Simple function to return if host is OpenBSD or not
-    """
-    return sys.platform.startswith("openbsd")
-
-
-@real_memoize
-def is_aix():
-    """
-    Simple function to return if host is AIX or not
-    """
-    return sys.platform.startswith("aix")
-
-
-@real_memoize
-def is_fedora():
-    """
-    Simple function to return if host is Fedora or not
-    """
-    (osname, osrelease, oscodename) = (
-        x.strip('"').strip("'") for x in linux_distribution()
-    )
-    return osname == "Fedora"
-
-
-@real_memoize
-def is_photonos():
-    """
-    Simple function to return if host is Photon OS or not
-    """
-    (osname, osrelease, oscodename) = (
-        x.strip('"').strip("'") for x in linux_distribution()
-    )
-    return osname in ("VMware Photon OS", "Photon OS")
 
 
 @real_memoize
