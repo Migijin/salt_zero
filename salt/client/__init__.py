@@ -525,12 +525,6 @@ class LocalClient:
 
         self.event.subscribe("salt/job/{}".format(pub_data["jid"]))
 
-        # Phase 2 of RFC pub-ack-complete: originator-side consumption of
-        # topology/pub-ack + topology/pub-complete.  Gated on both the
-        # consumer opt (semantic change to the wait-loop exit condition)
-        # and cluster_id (a non-cluster master cannot originate topology
-        # frames so there is nothing to consume).  See
-        # doc/topics/master-topology/rfc-pub-ack-complete.md.
 
         return pub_data
 
@@ -1405,13 +1399,6 @@ class LocalClient:
                     log.debug("jid %s return from %s", jid, display_id)
                     yield ret
 
-            # Drain topology/pub-ack + topology/pub-complete frames.
-            # Each pub-ack grows ``topo_expected_set`` by the peer's
-            # matched_minion_ids list and records the peer's cluster_id
-            # in ``topo_peers_acked``.  Each pub-complete records the
-            # peer in ``topo_peers_complete`` and captures its
-            # ``missed`` list.  See RFC pub-ack-complete, "Originator
-            # aggregation" section.
             if (
                 len(found.intersection(minions)) >= len(minions)
             ):
@@ -1541,15 +1528,6 @@ class LocalClient:
             for jid in open_jids:
                 self.event.unsubscribe(jid)
 
-        # Surface the pub-complete ``missed`` lists for post-loop
-        # inspection.  Callers that care (e.g. a CLI wrapper rendering
-        # per-peer failure context) read ``self._last_topology_missed_by_peer``
-        # after the generator has exhausted.  Dict is keyed by the peer
-        # cluster_id so operators can distinguish "peer east-sub timed
-        # out on 2 of its minions" from "CLI never heard from east-sub."
-        # Underscore prefix avoids clashing with real minion ids in any
-        # downstream dict merge.  See RFC pub-ack-complete, "Originator
-        # aggregation" + Phase 2.
 
         if expect_minions:
             yield from _iter_failed_missing_returns(self.opts, found, minions - found)
@@ -2031,7 +2009,6 @@ class LocalClient:
 
         payload_kwargs["user"] = self.salt_user
 
-        # If we're a syndication master, pass the timeout
 
         return payload_kwargs
 

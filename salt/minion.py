@@ -1900,17 +1900,9 @@ class Minion(MinionBase):
         # module.  If this is a proxy, however, we need to init the proxymodule
         # before we can get the grains.  We do this for proxies in the
         # post_master_init
-        if not salt.utils.platform.is_proxy():
-            if load_grains:
-                new_grains = salt.loader.grains(opts)
-                self.opts.mutate_key("grains", new_grains)
-        else:
-            if self.opts.get("scheduler_before_connect", False):
-                log.warning(
-                    "'scheduler_before_connect' is not supported "
-                    "for proxy minions. Setting to False"
-                )
-                self.opts["scheduler_before_connect"] = False
+        if load_grains:
+            new_grains = salt.loader.grains(opts)
+            self.opts.mutate_key("grains", new_grains)
 
         log.info("Creating minion process manager")
 
@@ -2298,8 +2290,6 @@ class Minion(MinionBase):
             raise SaltReqTimeoutError("Request timed out")
 
     async def _send_req_async(self, load, timeout):
-        # XXX: Signing should happen in RequestChannel to be fixed in 3008
-        # XXX: This is only used by syndic
         with salt.utils.event.get_event("minion", opts=self.opts, listen=True) as event:
             request_id = str(uuid.uuid4())
             log.trace("Send request to main id=%s", request_id)
@@ -3902,9 +3892,6 @@ class Minion(MinionBase):
         """
         Return the data from the executed command to the master server
         """
-        # XXX: This is only used by syndic and should be moved to the Syndic class.
-        # XXX: The sync flag is only called with sync=False. Which also means
-        # deprecating sync means we can remove Minion._send_req_async.
         if not isinstance(rets, list):
             rets = [rets]
         jids = {}
@@ -4357,57 +4344,12 @@ class Minion(MinionBase):
                 # gen_modules() (see the initializer path in __init__ and the
                 # destroy() sequence). Re-pack the exec-module loader only
                 # when it exists; regular minions rebuild it in gen_modules()
-                # on the next job, and proxy minions get a full rebuild
-                # further down when opts["proxy"] is set.
                 if getattr(self, "functions", None) is not None:
                     self.functions.pack["__pillar__"] = self.opts["pillar"]
-                    # The two-loader model (see ``salt.loader.minion_mods``)
-                    # exposes an inner unfiltered loader on
-                    # ``self.functions._dunder_salt`` that is the ``__salt__``
-                    # packed into every loaded execution module.  PR-#70250
-                    # routes minion-internal callsites (e.g. beacons'
-                    # ``config.merge`` in ``process_beacons``, scheduler
-                    # ``timezone.get_offset`` / ``config.merge``, sys.doc
-                    # error-path lookups) through that inner loader so they
-                    # succeed under a strict ``whitelist_modules``.  The inner
-                    # loader has its own ``pack["__pillar__"]`` captured at
-                    # loader-build time; without this mirror, ``config.merge``
-                    # dispatched via the inner loader keeps reading the
-                    # pre-refresh pillar, so pillar-injected beacons never
-                    # activate (regression on ``test_pillar_refresh_pillar_beacons``).
+                    # Scheduler and internal dunder calls also need the refreshed pillar.
                     _inner = getattr(self.functions, "_dunder_salt", None)
                     if _inner is not None and hasattr(_inner, "pack"):
                         _inner.pack["__pillar__"] = self.opts["pillar"]
-
-                # On a proxy minion, re-pack the freshly compiled pillar into
-                # the proxy loader so already-loaded proxy modules see the
-                # updated __pillar__ on their next call. Rebinding
-                # self.opts["pillar"] above orphans the dict that the proxy
-                # loader's pack still aliased, leaving proxy modules with stale
-                # pillar (#58197). Mirrors the deltaproxy __grains__ re-pack and
-                # avoids reload_modules(), so each module's connection state and
-                # __context__ are preserved. Gated on opts["proxy"] so regular
-                # minions -- which also build a lazy proxy loader in
-                # gen_modules() -- are untouched. For deltaproxy this covers
-                # every sub-proxy too: handle_event dispatches each sub-proxy's
-                # pillar_refresh to that sub-proxy instance, so ``self`` is the
-                # sub-proxy and its own loader is re-packed here.
-                if self.opts.get("proxy") and getattr(self, "proxy", None):
-                    self.proxy.pack["__pillar__"] = self.opts["pillar"]
-
-                    # The exec-module loaders (functions/returners/executors/
-                    # utils) snapshot opts["pillar"] by value when they are
-                    # built, so re-packing the proxy loader above does not
-                    # freshen them. module_refresh() is already called at the
-                    # top of pillar_refresh, but that runs before the rebind
-                    # above, so those loaders captured the OLD pillar. On a
-                    # regular minion this is masked because every job rebuilds
-                    # the loaders via gen_modules(); a proxy minion's job path
-                    # never does, so exec modules would serve stale __pillar__
-                    # until the next refresh (#59393). Rebuild them here, after
-                    # the rebind, so they see the freshly compiled pillar.
-                    # Proxy-scoped so a regular minion pays no extra rebuild.
-                    self.module_refresh(force_refresh)
 
                 # Re-register resources with the master.  Inventory lives
                 # in minion opts (``resource_types`` + per-type keys), not
@@ -4527,25 +4469,6 @@ class Minion(MinionBase):
         """
         Send mine data to the master
         """
-        # Sends go to a master one at a time, in the order the events
-        # arrived, so an older update can't land after a newer update or a
-        # delete.  While a master is down a single send can take minutes or
-        # longer, so once a few are pending for one minion ID new mine
-        # updates for it are dropped instead of piling up.  mine.delete and
-        # mine.flush are always queued: nothing sends them again, so
-        # dropping one would leave the data it removes on the master.
-        #
-        # The lock is per opts["id"], not per ID in the load.  The channel
-        # sends every load under opts["id"], so the master keeps the mine
-        # data of a deltaproxy's sub-proxies in the control proxy's record,
-        # and two sends in flight at once can undo each other there.  The
-        # cap is per ID in the load, so a mine.update run on all the
-        # sub-proxies at once does not lose updates while the master is up.
-        #
-        # On failover eval_master points self.opts at the new master in
-        # place.  Each send keeps a copy of the opts it came in with and
-        # queues for that master, so sends still waiting on the old master
-        # don't hold up the new one and don't reach it after newer data.
         opts = dict(self.opts)
         key = (opts.get("master_uri"), opts["id"])
         minion_id = data.get("id") or opts["id"]
@@ -4605,17 +4528,10 @@ class Minion(MinionBase):
             return
         tag, data = salt.utils.event.SaltEvent.unpack(package)
 
-        if "proxy_target" in data and self.opts.get("metaproxy") == "deltaproxy":
-            proxy_target = data["proxy_target"]
-            if proxy_target not in self.deltaproxy_objs:
-                return
-            _minion = self.deltaproxy_objs[proxy_target]
-        else:
-            _minion = self
 
         log.debug("Minion of '%s' is handling event tag '%s'", self.opts["master"], tag)
         if tag.startswith("module_refresh"):
-            _minion.module_refresh(
+            self.module_refresh(
                 force_refresh=data.get("force_refresh", False),
                 notify=data.get("notify", False),
             )
@@ -4624,10 +4540,10 @@ class Minion(MinionBase):
             if job_master == self.opts["master"]:
                 ret = None
                 try:
-                    ret = await _minion.req_channel.send(
+                    ret = await self.req_channel.send(
                         data,
-                        timeout=_minion._return_retry_timer(),
-                        tries=_minion.opts["return_retry_tries"],
+                        timeout=self._return_retry_timer(),
+                        tries=self.opts["return_retry_tries"],
                     )
                 except salt.exceptions.SaltReqTimeoutError:
                     log.error(
@@ -4666,23 +4582,23 @@ class Minion(MinionBase):
                     request_id,
                 )
         elif tag.startswith("pillar_refresh"):
-            await _minion.pillar_refresh(
+            await self.pillar_refresh(
                 force_refresh=data.get("force_refresh", False),
                 clean_cache=data.get("clean_cache", False),
             )
         elif tag.startswith("matchers_refresh"):
-            _minion.matchers_refresh()
+            self.matchers_refresh()
         elif tag.startswith("resource_refresh"):
-            _minion._spawn_background(_minion._register_resources_with_master())
+            self._spawn_background(self._register_resources_with_master())
         elif tag.startswith("manage_schedule"):
-            _minion.manage_schedule(tag, data)
+            self.manage_schedule(tag, data)
         elif tag.startswith("grains_refresh"):
             if (
                 data.get("force_refresh", False)
-                or _minion.grains_cache != _minion.opts["grains"]
+                or self.grains_cache != self.opts["grains"]
             ):
-                await _minion.pillar_refresh(force_refresh=True)
-                _minion.grains_cache = _minion.opts["grains"]
+                await self.pillar_refresh(force_refresh=True)
+                self.grains_cache = self.opts["grains"]
         elif tag.startswith("environ_setenv"):
             self.environ_setenv(tag, data)
         elif tag.startswith("_minion_mine"):
@@ -5764,14 +5680,6 @@ class Minion(MinionBase):
     # pylint: enable=W1701
 
 
-# TODO: need a way of knowing if the syndic connection is busted
-# Expose the resource targeting helpers on MinionBase so SMinion (used by
-# salt-call) can dispatch to resources via the same logic the full Minion
-# uses for master-driven jobs. The methods only depend on self.opts /
-# self.resource_funcs / self._resource_grains_cache, all of which SMinion
-# also provides via MinionBase.gen_modules(). This rebind keeps a single
-# implementation on Minion while making it reachable through the SMinion
-# MRO without a 250-line code move.
 for _attr in (
     "_NO_RESOURCE_FUNS",
     "_MERGE_RESOURCE_FUNS",

@@ -787,38 +787,24 @@ def dependency_information(include_salt_cloud=False):
     """
     libs = [
         ("Jinja2", "jinja2", "__version__"),
-        ("M2Crypto", "M2Crypto", "version"),
         ("msgpack", "msgpack", "version"),
-        ("msgpack-pure", "msgpack_pure", "version"),
-        ("pycrypto", "Crypto", "__version__"),
         ("pycryptodome", "Cryptodome", "version_info"),
         ("cryptography", "cryptography", "__version__"),
         ("PyYAML", "yaml", "__version__"),
         ("PyZMQ", "zmq", "__version__"),
         ("ZMQ", "zmq", "zmq_version"),
-        ("Mako", "mako", "__version__"),
         ("Tornado", "tornado", "version"),
         ("dateutil", "dateutil", "__version__"),
-        ("pygit2", "pygit2", "__version__"),
-        ("libgit2", "pygit2", "LIBGIT2_VERSION"),
         ("smmap", "smmap", "__version__"),
         ("cffi", "cffi", "__version__"),
         ("pycparser", "pycparser", "__version__"),
         ("gitdb", "gitdb", "__version__"),
         ("gitpython", "git", "__version__"),
         ("python-gnupg", "gnupg", "__version__"),
-        ("mysql-python", "MySQLdb", "__version__"),
-        ("cherrypy", "cherrypy", "__version__"),
-        ("docker-py", "docker", "__version__"),
         ("packaging", "packaging", "__version__"),
         ("looseversion", "looseversion", None),
-        ("relenv", "relenv", "__version__"),
     ]
 
-    if include_salt_cloud:
-        libs.append(
-            ("Apache Libcloud", "libcloud", "__version__"),
-        )
 
     def _sort_by_lowercased_name(entry):
         return entry[0].lower()

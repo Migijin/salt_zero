@@ -1,5 +1,5 @@
 """
-Classes which provide the shared base for GitFS, git_pillar, and winrepo
+GitPython checkout support for WinRepo
 """
 
 import base64

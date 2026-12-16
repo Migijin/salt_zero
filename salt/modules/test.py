@@ -16,7 +16,6 @@ import salt.utils.platform
 import salt.utils.versions
 import salt.version
 
-__proxyenabled__ = ["*"]
 
 # Don't shadow built-in's.
 log = logging.getLogger(__name__)

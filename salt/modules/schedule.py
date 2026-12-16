@@ -28,7 +28,6 @@ except ImportError:
     _WHEN_SUPPORTED = False
     _RANGE_SUPPORTED = False
 
-__proxyenabled__ = ["*"]
 
 log = logging.getLogger(__name__)
 

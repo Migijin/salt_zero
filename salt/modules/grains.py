@@ -30,7 +30,6 @@ import salt.utils.yaml
 from salt.defaults import DEFAULT_TARGET_DELIM
 from salt.exceptions import SaltException
 
-__proxyenabled__ = ["*"]
 
 # Seed the grains dict so cython will build
 __grains__ = {}
@@ -236,32 +235,11 @@ def setvals(grains, destructive=False, refresh_pillar=True):
         raise SaltException("setvals grains must be a dictionary.")
     grains = {}
     if os.path.isfile(__opts__["conf_file"]):
-        if salt.utils.platform.is_proxy():
-            gfn = os.path.join(
-                os.path.dirname(__opts__["conf_file"]),
-                "proxy.d",
-                __opts__["id"],
-                "grains",
-            )
-        else:
-            gfn = os.path.join(os.path.dirname(__opts__["conf_file"]), "grains")
+        gfn = os.path.join(os.path.dirname(__opts__["conf_file"]), "grains")
     elif os.path.isdir(__opts__["conf_file"]):
-        if salt.utils.platform.is_proxy():
-            gfn = os.path.join(
-                __opts__["conf_file"], "proxy.d", __opts__["id"], "grains"
-            )
-        else:
-            gfn = os.path.join(__opts__["conf_file"], "grains")
+        gfn = os.path.join(__opts__["conf_file"], "grains")
     else:
-        if salt.utils.platform.is_proxy():
-            gfn = os.path.join(
-                os.path.dirname(__opts__["conf_file"]),
-                "proxy.d",
-                __opts__["id"],
-                "grains",
-            )
-        else:
-            gfn = os.path.join(os.path.dirname(__opts__["conf_file"]), "grains")
+        gfn = os.path.join(os.path.dirname(__opts__["conf_file"]), "grains")
 
     if os.path.isfile(gfn):
         with salt.utils.files.fopen(gfn, "rb") as fp_:

@@ -73,7 +73,6 @@ except AttributeError:
     salt_SIGKILL = signal.SIGTERM
 
 
-__proxyenabled__ = ["*"]
 
 log = logging.getLogger(__name__)
 
@@ -935,7 +934,7 @@ def sync_all(
         when ``refresh`` is set to ``True``.
 
     Sync down all of the dynamic modules from the file server for a specific
-    environment. This function synchronizes custom modules, states, beacons,
+    environment. This function synchronizes custom modules, states,
     grains, returners, output modules, renderers, and utils.
 
     refresh : True

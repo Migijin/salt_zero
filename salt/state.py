@@ -3472,23 +3472,6 @@ class State:
             return running, pending
         return {}, pending
 
-    def call_beacons(self, chunks: Iterable[LowChunk], running: dict) -> dict:
-        """
-        Find all of the beacon routines and call the associated mod_beacon runs
-        """
-        beacons = (chunk for chunk in chunks if "beacon" in chunk)
-        mod_beacons = []
-        for chunk in beacons:
-            low = chunk.copy()
-            low["sfun"] = chunk["fun"]
-            low["fun"] = "mod_beacon"
-            low["__id__"] = f"beacon_{low['__id__']}"
-            self.dependency_dag.add_chunk(low, self._allow_aggregate(low, {}))
-            mod_beacons.append(low)
-        ret = self.call_chunks(mod_beacons)
-
-        running.update(ret)
-        return running
 
     def call_listen(self, chunks: Iterable[LowChunk], running: dict) -> dict:
         """
@@ -3624,7 +3607,6 @@ class State:
 
         ret = self.call_chunks(chunks, disabled_states=self.disabled_states)
         ret = self.call_listen(chunks, ret)
-        ret = self.call_beacons(chunks, ret)
 
         def _cleanup_accumulator_data():
             accum_data_path = os.path.join(

@@ -6,13 +6,6 @@ import logging
 
 import salt.utils.minions
 
-HAS_RANGE = False
-try:
-    import seco.range  # pylint: disable=unused-import
-
-    HAS_RANGE = True
-except ImportError:
-    pass
 
 log = logging.getLogger(__name__)
 
@@ -43,8 +36,6 @@ def match(tgt, opts=None, minion_id=None):
         "T": "resource",
         "M": "managing_minion",
     }
-    if HAS_RANGE:
-        ref["R"] = "range"
 
     results = []
     opers = ["and", "or", "not", "(", ")"]

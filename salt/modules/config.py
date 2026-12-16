@@ -25,7 +25,6 @@ else:
 
 log = logging.getLogger(__name__)
 
-__proxyenabled__ = ["*"]
 __salt_loader__ = LoaderContext()
 __opts__ = __salt_loader__.named_context("__opts__")
 

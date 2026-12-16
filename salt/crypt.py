@@ -706,8 +706,6 @@ class MasterKeys(dict):
         return {"opts": self.opts}
 
     def _setup_keys(self):
-        # it's important to init this even if cluster_id is enabled so that on
-        # initial start the master's non cluster key is generated
         key_pass = self.opts["key_pass"]
 
         if self.cache.contains("master_keys", f"{self.master_id}.pem"):
@@ -950,144 +948,6 @@ class MasterKeys(dict):
             return PublicKey.from_str(key)
         else:
             return key
-
-
-class MasterIdentityKey:
-    """
-    The topology master-identity keypair.
-
-    Thin reader/writer for the keypair used by master-topology
-    handshakes.  Separate from the master's existing ``master.pub``
-    /``master.pem`` (which signs publishes to minions):
-
-    * On a non-clustered master, generated lazily on first
-      ``topology_enabled`` start and persisted to
-      ``pki_dir/master/master_identity.{pub,pem}``.
-    * On a clustered master, the keypair is written at Raft
-      bootstrap time via the ``MASTER_IDENTITY_KEY`` log entry;
-      local persistence happens inside the Raft state-machine's
-      apply handler.  Any peer in the cluster can present the key
-      during peer-master handshakes.
-
-    This class is a pure reader/writer: lifecycle (first-generate,
-    rotation, replication) is owned by ``TopologyStateMachine``.
-    """
-
-    PUB_NAME = "master_identity.pub"
-    PRIV_NAME = "master_identity.pem"
-    PUB_MODE = 0o444
-    PRIV_MODE = 0o400
-
-    def __init__(self, opts):
-        if not opts.get("pki_dir"):
-            raise ValueError("MasterIdentityKey requires opts['pki_dir']")
-        self.opts = opts
-        self._pki_dir = os.path.join(opts["pki_dir"], "master")
-        self.pub_path = os.path.join(self._pki_dir, self.PUB_NAME)
-        self.priv_path = os.path.join(self._pki_dir, self.PRIV_NAME)
-
-    def exists(self):
-        """Return True iff both the pub and priv files are on disk."""
-        return os.path.isfile(self.pub_path) and os.path.isfile(self.priv_path)
-
-    def load(self):
-        """
-        Return ``(pub_pem, priv_pem)`` as bytes.
-
-        Raises ``FileNotFoundError`` (via ``open``) when either file
-        is absent; callers should guard with :meth:`exists` or catch.
-        """
-        with salt.utils.files.fopen(self.pub_path, "rb") as fp:
-            pub_pem = fp.read()
-        with salt.utils.files.fopen(self.priv_path, "rb") as fp:
-            priv_pem = fp.read()
-        return pub_pem, priv_pem
-
-    def write(self, pub_pem, priv_pem):
-        """
-        Persist the keypair with strict permissions (0400 priv,
-        0444 pub).  Idempotent: if the on-disk content already
-        matches, neither file is re-written and mtimes are preserved.
-        """
-        if not isinstance(pub_pem, bytes) or not isinstance(priv_pem, bytes):
-            raise TypeError("pub_pem and priv_pem must be bytes")
-        if not os.path.isdir(self._pki_dir):
-            os.makedirs(self._pki_dir, exist_ok=True)
-        if not os.access(self._pki_dir, os.W_OK):
-            raise OSError(
-                'Write access denied to "{}" for user "{}".'.format(
-                    os.path.abspath(self._pki_dir), getpass.getuser()
-                )
-            )
-        self._write_if_changed(self.priv_path, priv_pem, self.PRIV_MODE)
-        self._write_if_changed(self.pub_path, pub_pem, self.PUB_MODE)
-
-    @staticmethod
-    def _write_if_changed(path, data, mode):
-        """
-        Write ``data`` to ``path`` with ``mode`` unless the existing
-        file already contains the same bytes with the same mode.  The
-        file is created with a restrictive umask so bytes-on-disk
-        never widen past ``mode`` even for an instant.
-        """
-        if os.path.isfile(path):
-            try:
-                with salt.utils.files.fopen(path, "rb") as fp:
-                    existing = fp.read()
-            except OSError:
-                existing = None
-            if existing == data:
-                current_mode = stat.S_IMODE(os.stat(path).st_mode)
-                if current_mode == mode:
-                    return
-                os.chmod(path, mode)
-                return
-            # The private key is written 0400 and would otherwise be
-            # unopenable for writing on rotation; remove it first so
-            # the open() below can create a fresh file with a
-            # restrictive umask.
-            #
-            # Windows semantics: a 0400 file is read-only in NTFS and
-            # ``os.unlink`` raises ``PermissionError``.  Clear the
-            # read-only attribute first so the unlink succeeds and
-            # the subsequent write does not blow up with
-            # ``[Errno 13] Permission denied`` / ``[WinError 5]``.
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-        with salt.utils.files.set_umask(0o277):
-            with salt.utils.files.fopen(path, "wb") as fp:
-                fp.write(data)
-        os.chmod(path, mode)
-
-    def fingerprint(self):
-        """
-        Return the public-key fingerprint using ``opts["hash_type"]``
-        (default ``sha256``).  Returns an empty string if the key is
-        not yet on disk, matching :func:`salt.utils.crypt.pem_finger`.
-        """
-        sum_type = self.opts.get("hash_type", "sha256")
-        return salt.utils.crypt.pem_finger(path=self.pub_path, sum_type=sum_type)
-
-    def generate(self, key_size=None):
-        """
-        Generate a fresh RSA keypair and return ``(pub_pem, priv_pem)``
-        as bytes.  Does NOT write to disk; the caller (or
-        :class:`TopologyStateMachine`) is responsible for persistence.
-
-        ``key_size`` defaults to ``opts["keysize"]`` or 2048.
-        """
-        bits = key_size or self.opts.get("keysize") or 2048
-        priv_str, pub_str = gen_keys(bits)
-        return (
-            salt.utils.stringutils.to_bytes(pub_str),
-            salt.utils.stringutils.to_bytes(priv_str),
-        )
 
 
 def _auth_singleton_key(opts):
@@ -1762,15 +1622,6 @@ class AsyncAuth:
                 self._finger_fail(self.opts["master_finger"], m_pub_fn)
 
         auth["publish_port"] = payload["publish_port"]
-        # Lift ``cluster_id`` from the auth response whenever the master
-        # publishes it.  The master's ``_topology_cluster_id_for_auth``
-        # already gates on ``topology_enabled`` + ``topology_push_cluster_grain``
-        # (both master-side opts).  Gating a second time on the MINION's
-        # opts is wrong: ``topology_enabled`` and ``topology_push_cluster_grain``
-        # are master-side knobs with no minion-side config schema entries,
-        # so they are always falsy on a minion --- the grain never
-        # arrives.  Downstream ``_store_master_cluster_id`` is additive,
-        # so lifting an absent field is a no-op.
         return auth
 
     def get_keys(self):
@@ -1794,7 +1645,6 @@ class AsyncAuth:
                     cache_key_priv = "client.pem"
                     cache_key_pub = "client.pub"
                 else:
-                    # minion/syndic use minion keys
                     cache_key_priv = "minion.pem"
                     cache_key_pub = "minion.pub"
 
@@ -2159,9 +2009,6 @@ class AsyncAuth:
         # opt isn't populated.
         default_conf = "/etc/salt/client" if role == "client" else "/etc/salt/minion"
         conf_file = self.opts.get("conf_file") or default_conf
-        # The opt name differs when the sign-in is going through the
-        # syndic branch (see :meth:`handle_signin_response`); report
-        # whichever opt the operator actually set.
         opt_key = "master_finger"
         # A length mismatch on the two fingerprint strings almost
         # always means the configured value was produced with a

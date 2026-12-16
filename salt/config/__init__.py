@@ -160,28 +160,6 @@ VALID_OPTS = immutabletypes.freeze(
         # what commands the master is processing and what the rates are of the executions
         "master_stats": bool,
         "master_stats_event_iter": int,
-        # Opt-in switch to enable async MWorker dispatch (AESFuncs / ClearFuncs /
-        # AuthFuncs handlers offload blocking work to a thread executor and the
-        # PoolRoutingChannel uses one IPC socket per MWorker for fair dispatch).
-        # DEFAULT: False on LTS (3008.x). When False, MWorker uses the pre-PR
-        # synchronous handlers and single-socket IPC routing (byte-for-byte
-        # identical to Argon v3008.2 and earlier).
-        "master_async_mworker": bool,
-        # Per-MWorker cap on the number of concurrent request handlers.
-        # Only has effect when ``master_async_mworker`` is True.  Default
-        # 0 = unlimited (backwards compatible).  When positive, each
-        # MWorker uses its own asyncio.BoundedSemaphore, so the effective
-        # total cap across the pool is
-        # ``master_mworker_max_inflight * worker_threads``.  Coroutines
-        # blocked on the semaphore create natural TCP / ZMQ backpressure
-        # -- no error return, no dropped requests.
-        "master_mworker_max_inflight": int,
-        # The key fingerprint of the higher-level master for the syndic to verify it is talking to the
-        # intended master
-        # The caching mechanism to use for the PKI key store. Can substantially decrease master publish
-        # times. Available types:
-        # 'maint': Runs on a schedule as a part of the maintenance process.
-        # '': Disable the key cache [default]
         "key_cache": str,
         # The user under which the daemon should run
         "user": str,
@@ -193,10 +171,6 @@ VALID_OPTS = immutabletypes.freeze(
         "pki_dir": str,
         # A unique identifier for this daemon
         "id": str,
-        # Mirrors ``auto_accept`` but for cross-master MasterIdentityKey
-        # presentation during link setup (see trust-model section of the
-        # RFC).
-        "auto_accept_masters": bool,
         # Use a module function to determine the unique identifier. If this is
         # set and 'id' is not set, it will allow invocation of a module function
         # to determine the value of 'id'. For simple invocations without function
@@ -474,9 +448,6 @@ VALID_OPTS = immutabletypes.freeze(
         "return_retry_timer_max": int,
         # Configures amount of return retries
         "return_retry_tries": int,
-        # Configures amount of retries for Syndic to Master of Masters
-        # Specify one or more returners in which all events will be sent to. Requires that the returners
-        # in question have an event_return(event) function!
         "event_return": (list, str),
         # The number of events to queue up in memory before pushing them down the pipe to an event
         # returner specified by 'event_return'
@@ -571,32 +542,8 @@ VALID_OPTS = immutabletypes.freeze(
         "archive_jobs": bool,
         # A master-only copy of the file_roots dictionary, used by the state compiler
         "master_roots": dict,
-        # Add the proxymodule LazyLoader object to opts.  This breaks many things
-        # but this was the default pre 2015.8.2.  This should default to
-        # False in 2016.3.0
-        # Merge pillar data into configuration opts.
-        # As multiple proxies can run on the same server, we may need different
-        # configuration options for each, while there's one single configuration file.
-        # The solution is merging the pillar data of each proxy minion into the opts.
-        # Deep merge of pillar data into configuration opts.
-        # Evaluated only when `proxy_merge_pillar_in_opts` is True.
-        # The strategy used when merging pillar into opts.
-        # Considered only when `proxy_merge_pillar_in_opts` is True.
-        # Allow enabling mine details using pillar data.
-        # In some particular cases, always alive proxies are not beneficial.
-        # This option can be used in those less dynamic environments:
-        # the user can request the connection
-        # always alive, or init-shutdown per command.
-        # Poll the connection state with the proxy minion
-        # If enabled, this option requires the function `alive`
-        # to be implemented in the proxy module
-        # Frequency of the proxy_keep_alive, in minutes
         # Update intervals
         "roots_update_interval": int,
-        "hgfs_update_interval": int,
-        "minionfs_update_interval": int,
-        "s3fs_update_interval": int,
-        "svnfs_update_interval": int,
         "hgfs_remotes": list,
         "hgfs_mountpoint": str,
         "hgfs_root": str,
@@ -655,9 +602,6 @@ VALID_OPTS = immutabletypes.freeze(
         "ping_on_rotate": bool,
         "peer": dict,
         "preserve_minion_cache": bool,
-        # The behaviour of the multimaster syndic when connection to a master of masters failed. Can
-        # specify 'random' (default) or 'ordered'. If set to 'random' masters will be iterated in random
-        # order if 'ordered' the configured order will be used.
         "runner_dirs": list,
         "client_acl_verify": bool,
         "publisher_acl": dict,
@@ -703,9 +647,6 @@ VALID_OPTS = immutabletypes.freeze(
         # Whether or not matches from master_tops should be executed before or
         # after those from the top file(s).
         "master_tops_first": bool,
-        # A flag that should be set on a top-level master when it is ordering around subordinate masters
-        # via the use of a salt syndic
-        # Whether or not to cache jobs so that they can be examined later on
         "job_cache": bool,
         # Define a returner to be used as an external job caching storage backend
         "ext_job_cache": str,
@@ -801,9 +742,6 @@ VALID_OPTS = immutabletypes.freeze(
         "disabled_grains": list,
         # Use lspci to gather system data for grains on a minion (deprecated)
         "enable_lspci": bool,
-        # The number of seconds for the salt client to wait for additional syndics to
-        # check in with their lists of expected minions before giving up
-        # Override Jinja environment option defaults for all templates except sls templates
         "jinja_env": dict,
         # Set Jinja environment options for sls templates
         "jinja_sls_env": dict,
@@ -851,9 +789,6 @@ VALID_OPTS = immutabletypes.freeze(
         # An upper bound for the amount of time for a minion to sleep before attempting to
         # reauth after a restart.
         "random_reauth_delay": int,
-        # The number of seconds for a syndic to poll for new messages that need to be forwarded
-        # The length that the syndic event queue must hit before events are popped off and forwarded
-        # Salt SSH configuration
         "ssh_passwd": str,
         "ssh_port": str,
         "ssh_sudo": bool,
@@ -902,12 +837,6 @@ VALID_OPTS = immutabletypes.freeze(
         # HTTP request max file content size.
         "http_max_body": int,
         # Delay in seconds before executing bootstrap (Salt Cloud)
-        "bootstrap_delay": int,
-        # If a proxymodule has a function called 'grains', then call it during
-        # regular grains loading and merge the results with the proxy's grains
-        # dictionary.  Otherwise it is assumed that the module calls the grains
-        # function in a custom way and returns the data elsewhere
-        #
         # Default to False for 2016.3 and 2016.11. Switch to True for 2017.7.0
         # Command to use to restart salt-minion
         "minion_restart_command": list,
@@ -1175,10 +1104,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "gpg_decrypt_must_succeed": True,
         # Update intervals
         "roots_update_interval": DEFAULT_INTERVAL,
-        "hgfs_update_interval": DEFAULT_INTERVAL,
-        "minionfs_update_interval": DEFAULT_INTERVAL,
-        "s3fs_update_interval": DEFAULT_INTERVAL,
-        "svnfs_update_interval": DEFAULT_INTERVAL,
         "unique_jid": False,
         "hash_type": DEFAULT_HASH_TYPE,
         "optimization_order": [0, 1, 2],
@@ -1409,10 +1334,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "local": True,
         # Update intervals
         "roots_update_interval": DEFAULT_INTERVAL,
-        "hgfs_update_interval": DEFAULT_INTERVAL,
-        "minionfs_update_interval": DEFAULT_INTERVAL,
-        "s3fs_update_interval": DEFAULT_INTERVAL,
-        "svnfs_update_interval": DEFAULT_INTERVAL,
         "hgfs_remotes": [],
         "hgfs_mountpoint": "",
         "hgfs_root": "",
@@ -1434,13 +1355,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "max_event_size": 1048576,
         "master_stats": False,
         "master_stats_event_iter": 60,
-        # LTS default: sync MWorker path preserved; async is opt-in.
-        # See DEFAULT_MASTER_OPTS type table for details.
-        "master_async_mworker": False,
-        # Default 0 = unlimited (backwards compatible).  See the
-        # DEFAULT_MASTER_OPTS type table for the semantics.  Only has
-        # effect when ``master_async_mworker`` is True.
-        "master_mworker_max_inflight": 0,
         "minionfs_env": "base",
         "minionfs_mountpoint": "",
         "minionfs_whitelist": [],
@@ -1687,7 +1601,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "netapi_enable_clients": [],
         "maintenance_interval": 3600,
         "fileserver_interval": 3600,
-        "auto_accept_masters": False,
         "features": {},
         "publish_signing_algorithm": "PKCS1v15-SHA1",
         "keys.cache_driver": "localfs_key",

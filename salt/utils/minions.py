@@ -22,13 +22,6 @@ from salt._compat import ipaddress
 from salt.defaults import DEFAULT_TARGET_DELIM
 from salt.exceptions import CommandExecutionError, SaltCacheError
 
-HAS_RANGE = False
-try:
-    import seco.range  # pylint: disable=import-error
-
-    HAS_RANGE = True
-except ImportError:
-    pass
 
 log = logging.getLogger(__name__)
 
@@ -864,33 +857,6 @@ class CkMinions:
 
         return {"minions": list(minions), "missing": []}
 
-    def _check_range_minions(self, expr, greedy):
-        """
-        Return the minions found by looking via range expression
-        """
-        if not HAS_RANGE:
-            raise CommandExecutionError(
-                "Range matcher unavailable (unable to import seco.range, "
-                "module most likely not installed)"
-            )
-        if not hasattr(self, "_range"):
-            self._range = seco.range.Range(self.opts["range_server"])
-        try:
-            return self._range.expand(expr)
-        except seco.range.RangeException as exc:
-            log.error("Range exception in compound match: %s", exc)
-            cache_enabled = self.opts.get("minion_data_cache", False)
-
-            if greedy:
-                mlist = []
-                for fn_ in self._pki_minions():
-                    if not fn_.startswith("."):
-                        mlist.append(fn_)
-                return {"minions": mlist, "missing": []}
-            elif cache_enabled:
-                return {"minions": self.cache.list("grains"), "missing": []}
-            else:
-                return {"minions": [], "missing": []}
 
     def _check_compound_pillar_exact_minions(
         self, expr, delimiter, greedy, minions=None, fun=None
@@ -948,7 +914,6 @@ class CkMinions:
                 "N": None,  # nodegroups should already be expanded
                 "S": self._check_ipcidr_minions,
                 "E": self._check_pcre_minions,
-                "R": self._all_minions,
                 "T": self._check_resource_minions,
                 "M": self._check_managing_minion_minions,
             }

@@ -15,7 +15,6 @@ import salt.payload
 import salt.utils.event
 import salt.utils.network
 
-__proxyenabled__ = ["*"]
 log = logging.getLogger(__name__)
 
 

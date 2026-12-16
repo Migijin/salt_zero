@@ -32,7 +32,6 @@ from salt.loader.dunder import (
 
 log = logging.getLogger(__name__)
 
-__proxyenabled__ = ["*"]
 
 
 def _auth():
