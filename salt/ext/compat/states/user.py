@@ -481,9 +481,6 @@ def present(
         is ignored. For Windows this is the plain text password. For Linux, the
         hash can be generated with ``mkpasswd -m sha-256``.
 
-    .. versionchanged:: 0.16.0
-       BSD support added.
-
     hash_password
         Set to True to hash the clear text password. Default is ``False``.
 
@@ -1235,8 +1232,7 @@ def absent(name, purge=False, force=False, local=False):
 
     force
         If the user is logged in, the absent state will fail. Set the force
-        option to True to remove the user even if they are logged in. Not
-        supported in FreeBSD and Solaris, Default is ``False``.
+        option to True to remove a logged-in user. Default is False.
 
     local (Only on systems with luserdel available):
         Ensure the user account is removed locally ignoring global account management

@@ -87,13 +87,6 @@ def get_zone():
     """
     Get current timezone (i.e. America/Denver)
 
-    .. versionchanged:: 2016.11.4
-
-    .. note::
-
-        On AIX operating systems, Posix values can also be returned
-        'CST6CDT,M3.2.0/2:00:00,M11.1.0/2:00:00'
-
     CLI Example:
 
     .. code-block:: bash
@@ -171,16 +164,6 @@ def set_zone(timezone):
 
         salt '*' timezone.set_zone 'America/Denver'
 
-    .. versionchanged:: 2016.11.4
-
-    .. note::
-
-        On AIX operating systems, Posix values are also allowed, see below
-
-    .. code-block:: bash
-
-        salt '*' timezone.set_zone 'CST6CDT,M3.2.0/2:00:00,M11.1.0/2:00:00'
-
     """
     if salt.utils.path.which("timedatectl"):
         try:
@@ -212,18 +195,6 @@ def zone_compare(timezone):
     Compares the given timezone name with the system timezone name determined
     by timezone.get_zone. Returns True if names match, and False if not.
     Mostly useful for running state checks.
-
-    .. versionchanged:: 2016.3.0
-
-    .. note::
-
-        On Solaris-like operating systems only a string comparison is done.
-
-    .. versionchanged:: 2016.11.4
-
-    .. note::
-
-        On AIX operating systems only a string comparison is done.
 
     CLI Example:
 

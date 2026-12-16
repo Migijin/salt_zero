@@ -224,7 +224,6 @@ def mounted(
     if __grains__["os"] in ["MacOS", "Darwin"] and opts == "defaults":
         opts = "noowners"
 
-    # Defaults is not a valid option on AIX
 
     # Make sure that opts is correct, it can be a list or a comma delimited
     # string
@@ -732,7 +731,6 @@ def mounted(
             if __grains__["os"] in ["MacOS", "Darwin"]:
                 config = "/etc/auto_salt"
 
-            # Override default for AIX
 
         if __opts__["test"]:
             if __grains__["os"] in ["MacOS", "Darwin"]:
@@ -1098,7 +1096,6 @@ def fstab_present(
     mount=True,
     match_on="auto",
     not_change=False,
-    fs_mount=True,
     **kwargs,
 ):
     """Makes sure that a fstab mount point is present.
@@ -1132,10 +1129,6 @@ def fstab_present(
     pass_num
         Field is used by fsck to determine the order in which
         filesystem checks are done at boot time. Default is ``0``
-
-    fs_mount
-        Field is used only in AIX systems to determine if the
-        filesystem will be mounted by ``mount all``
 
     mount_by
         Select the final value for fs_spec. Can be [``None``,

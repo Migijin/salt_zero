@@ -194,12 +194,7 @@ def write_cron_file(user, path):
         salt '*' cron.write_cron_file root /tmp/new_cron
 
     .. versionchanged:: 2015.8.9
-
-    .. note::
-
-        Some OS' do not support specifying user via the `crontab` command i.e. (Solaris, AIX)
     """
-    # Some OS' do not support specifying user via the `crontab` command
     if _check_instance_uid_match(user):
         return __salt__["cmd.retcode"](_get_cron_cmdstr(path), python_shell=False) == 0
     # If Salt is running from root user it could modify any user's crontab
@@ -229,12 +224,7 @@ def write_cron_file_verbose(user, path):
         salt '*' cron.write_cron_file_verbose root /tmp/new_cron
 
     .. versionchanged:: 2015.8.9
-
-    .. note::
-
-        Some OS' do not support specifying user via the `crontab` command i.e. (Solaris, AIX)
     """
-    # Some OS' do not support specifying user via the `crontab` command
     if _check_instance_uid_match(user):
         return __salt__["cmd.run_all"](_get_cron_cmdstr(path), python_shell=False)
     # If Salt is running from root user it could modify any user's crontab
@@ -253,7 +243,6 @@ def _write_cron_lines(user, lines):
     """
     lines = [salt.utils.stringutils.to_str(_l) for _l in lines]
     path = salt.utils.files.mkstemp()
-    # Some OS' do not support specifying user via the `crontab` command
     if _check_instance_uid_match(user):
         with salt.utils.files.fpopen(path, "w+", mode=0o600) as fp_:
             fp_.writelines(lines)
@@ -301,7 +290,6 @@ def raw_cron(user):
 
         salt '*' cron.raw_cron root
     """
-    # Some OS' do not support specifying user via the `crontab` command
     if _check_instance_uid_match(user):
         cmd = "crontab -l"
         # Preserve line endings

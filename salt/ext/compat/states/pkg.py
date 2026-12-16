@@ -1141,12 +1141,7 @@ def installed(
 
         **WILDCARD VERSIONS**
 
-        As of the 2017.7.0 release, this state now supports wildcards in
-        package versions for SUSE SLES/Leap/Tumbleweed, Debian/Ubuntu,
-        RHEL/CentOS, Arch Linux, and their derivatives. Using wildcards can be
-        useful for packages where the release name is built into the version in
-        some way, such as for RHEL/CentOS which typically has version numbers
-        like ``1.2.34-5.el7``. An example of the usage for this would be:
+        Debian package versions support wildcards.
 
         .. code-block:: yaml
 
@@ -1317,9 +1312,9 @@ def installed(
 
         .. code-block:: yaml
 
-            httpd:
+            apache2:
               pkg.installed:
-                - version: 2.2.15-30.el6.centos
+                - version: 2.4.62-1
                 - pkg_verify: True
 
         .. code-block:: yaml
@@ -2447,7 +2442,6 @@ def latest(
 
     Multiple Package Installation Options:
 
-    (Not yet supported for: FreeBSD, OpenBSD, MacOS, and Solaris pkgutil)
 
     pkgs
         A list of packages to maintain at the latest available version.

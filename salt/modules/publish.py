@@ -234,7 +234,7 @@ def publish(
     .. code-block:: bash
 
         salt system.example.com publish.publish '*' user.add 'foo,1020,1020'
-        salt system.example.com publish.publish 'os:Fedora' network.interfaces '' grain
+        salt system.example.com publish.publish 'os:Debian' network.interfaces '' grain
 
     CLI Example:
 

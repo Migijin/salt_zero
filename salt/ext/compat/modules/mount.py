@@ -779,9 +779,6 @@ def mount(
         args = f"-o {lopts}"
 
     if fstype:
-        # use of fstype on AIX differs from typical Linux use of -t
-        # functionality AIX uses -v vfsname, -t fstype mounts all with
-        # fstype in /etc/filesystems
         args += f" -t {fstype}"
 
     cmd = "mount "
@@ -829,9 +826,6 @@ def remount(name, device, mkmnt=False, fstype="", opts="defaults", user=None):
             args = f"-o {lopts}"
 
         if fstype:
-            # use of fstype on AIX differs from typical Linux use of
-            # -t functionality AIX uses -v vfsname, -t fstype mounts
-            # all with fstype in /etc/filesystems
             args += f" -t {fstype}"
 
         if __grains__["os"] not in ("MacOS", "Darwin") or force_mount:

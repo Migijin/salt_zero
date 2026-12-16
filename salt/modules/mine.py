@@ -285,8 +285,8 @@ def get(tgt, fun, tgt_type="glob", exclude_minion=False):
     .. code-block:: bash
 
         salt '*' mine.get '*' network.interfaces
-        salt '*' mine.get 'os:Fedora' network.interfaces grain
-        salt '*' mine.get 'G@os:Fedora and S@192.168.5.0/24' network.ipaddrs compound
+        salt '*' mine.get 'os:Debian' network.interfaces grain
+        salt '*' mine.get 'G@os:Debian and S@192.168.5.0/24' network.ipaddrs compound
 
     .. seealso:: Retrieving Mine data from Pillar and Orchestrate
 

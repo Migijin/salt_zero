@@ -224,10 +224,6 @@ def active_tcp():
     """
     Return a dict containing information on all of the running TCP connections (currently linux and solaris only)
 
-    .. versionchanged:: 2015.8.4
-
-        Added support for SunOS
-
     CLI Example:
 
     .. code-block:: bash
@@ -249,9 +245,6 @@ def arp(expand=None):
         entry per MAC address, so any further IP addresses sharing that MAC
         are silently dropped from it. Keys that ``arp -an`` does not report
         on a given platform are set to ``None``.
-
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS
 
     .. versionchanged:: 3008.5
         Added the ``expand`` argument. The list-of-entries shape it enables
@@ -656,9 +649,6 @@ def mod_hostname(hostname):
     """
     Modify hostname
 
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS (Solaris 10, Illumos, SmartOS)
-
     CLI Example:
 
     .. code-block:: bash
@@ -666,8 +656,6 @@ def mod_hostname(hostname):
         salt '*' network.mod_hostname master.saltstack.com
     """
     #
-    # SunOS tested on SmartOS and OmniOS (Solaris 10 compatible)
-    # Oracle Solaris 11 uses smf, currently not supported
     #
     # /etc/nodename is the hostname only, not fqdn
     # /etc/defaultdomain is the domain
@@ -791,12 +779,6 @@ def routes(family=None):
     """
     Return currently configured routes from routing table
 
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS (Solaris 10, Illumos, SmartOS)
-
-    .. versionchanged:: 2016.11.4
-        Added support for AIX
-
     CLI Example:
 
     .. code-block:: bash
@@ -824,12 +806,6 @@ def routes(family=None):
 def default_route(family=None):
     """
     Return default route(s) from routing table
-
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS (Solaris 10, Illumos, SmartOS)
-
-    .. versionchanged:: 2016.11.4
-        Added support for AIX
 
     CLI Example:
 

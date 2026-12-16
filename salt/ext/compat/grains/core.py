@@ -684,7 +684,7 @@ def id_():
 
 
 _LSB_REGEX = re.compile(
-    "^(DISTRIB_(?:ID|RELEASE|CODENAME|DESCRIPTION))=(?:'|\")?"
+    "^(DISTRIB_(?:RELEASE|CODENAME|DESCRIPTION))=(?:'|\")?"
     "([\\w\\s\\.\\-_]+)(?:'|\")?"
 )
 
@@ -700,7 +700,7 @@ def _parse_lsb_release():
                 except AttributeError:
                     pass
                 else:
-                    # Adds lsb_distrib_{id,release,codename,description}
+                    # Adds lsb_distrib_{release,codename,description}
                     ret[f"lsb_{key.lower()}"] = value.rstrip()
     except OSError as exc:
         log.trace("Failed to parse /etc/lsb-release: %s", exc)
@@ -865,7 +865,7 @@ def os_data():
             os=name,
             os_family="Debian",
             osfullname=data["NAME"],
-            osrelease=data.get("VERSION_ID", grains.get("lsb_distrib_release", "")),
+            osrelease=data.get("VERSION_ID", grains.pop("lsb_distrib_release", "")),
             oscodename=data.get(
                 "VERSION_CODENAME", grains.get("lsb_distrib_codename", "")
             ),
@@ -873,8 +873,6 @@ def os_data():
             init=_linux_init_system(),
             ps="ps -efHww",
         )
-        grains.setdefault("lsb_distrib_id", name)
-        grains.setdefault("lsb_distrib_release", grains["osrelease"])
         grains.setdefault("lsb_distrib_codename", grains["oscodename"])
         grains.update(_linux_cpudata())
     else:

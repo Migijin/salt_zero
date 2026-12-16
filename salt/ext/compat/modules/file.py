@@ -579,7 +579,6 @@ def _cmp_attrs(path, attrs):
     attrs
         string of attributes to compare against a given file
     """
-    # lsattr for AIX is not the same thing as lsattr for linux.
 
     try:
         lattrs = lsattr(path).get(path, "")
@@ -606,9 +605,6 @@ def lsattr(path):
     .. versionadded:: 2018.3.0
     .. versionchanged:: 2018.3.1
         If ``lsattr`` is not installed on the system, ``None`` is returned.
-    .. versionchanged:: 2018.3.4
-        If on ``AIX``, ``None`` is returned even if in filesystem as lsattr on ``AIX``
-        is not the same thing as the linux version.
 
     Obtain the modifiable attributes of the given file. If path
     is to a directory, an empty list is returned.
