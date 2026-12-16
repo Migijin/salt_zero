@@ -8,11 +8,13 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import salt.grains.core
 import salt.modules.aptpkg
 import salt.states.pkg
 import salt.utils.mount
+import salt.utils.platform
 import salt.utils.pkg.deb
 import yaml
 
@@ -21,6 +23,8 @@ import salt.client
 import salt.config
 import salt.key
 import salt.loader
+import salt.loader.context
+import salt.minion
 import salt.runners.winrepo
 import salt.utils.dateutils
 import salt.utils.minions
@@ -33,6 +37,9 @@ def exercise(root: Path, children: list) -> None:
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
         {"cluster_id": "demo"},
+        {"beacons": {"demo": {}}},
+        {"engines": ["demo"]},
+        {"reactor": ["demo"]},
         {"order_masters": True},
         {"eauth_tokens.cache_driver": "rediscluster"},
         {"cache": "mmap_cache"},
@@ -147,6 +154,35 @@ blocked:
         assert not auth.authenticate_token({"token": token})
         assert token not in auth.list_tokens()
 
+    native = salt.utils.platform.native_os
+    assert native("Linux", "ubuntu", "master") == "Ubuntu"
+    assert native("Linux", "raspbian", "minion") == "Raspbian"
+    assert native("Darwin", "", "minion") == "MacOS"
+    assert native("Windows", "", "minion") == "Windows"
+    for kernel, distro, role in (
+        ("Linux", "fedora", "minion"),
+        ("Windows", "", "master"),
+        ("FreeBSD", "", "minion"),
+        ("Darwin", "", "master"),
+    ):
+        try:
+            native(kernel, distro, role)
+        except SystemExit as exc:
+            assert "Unsupported" in str(exc)
+        else:
+            raise AssertionError((kernel, distro, role))
+
+    context = salt.loader.context.resource_ctxvar
+    fixture = SimpleNamespace(
+        resource_funcs={
+            "vm.grains": lambda: {"id": context.get()["id"], "os": "FreeBSD"}
+        }
+    )
+    assert salt.minion.Minion._collect_resource_grains(fixture, {"vm": ["a", "b"]}) == {
+        "vm:a": {"id": "a", "os": "FreeBSD"},
+        "vm:b": {"id": "b", "os": "FreeBSD"},
+    }
+    assert context.get() == {}
     registry = get_registry(options)
     registry.register_minion("fixture", {"vm": ["old"], "disk": ["a"]})
     registry.register_minion_chunk("fixture", {"vm": ["b"]}, True, "vm", 1)
@@ -155,6 +191,7 @@ blocked:
         "fixture", {"vm": ["a"]}, False, "vm", 0
     )
     assert registry.get_resource_ids_by_type("vm") == ["a", "b"]
+    assert registry.get_managing_minions_for_srn("vm", "a") == ["fixture"]
     matcher = salt.utils.minions.CkMinions(options)
     assert sorted(matcher.check_minions("T@vm", "compound")["minions"]) == ["a", "b"]
     assert "compat" in Path(salt.utils.pkg.deb.__file__).parts
@@ -218,7 +255,22 @@ blocked:
             "one": "synthetic",
             "two": "missing",
         }
-        assert call("one", "grains.get", "os") == {"one": "Debian"}
+        grains = call("one", "grains.items")["one"]
+        assert grains["os"] == grains["os_family"] == "Debian"
+        assert grains["kernel"] == "Linux" and grains["osmajorrelease"] == 13
+        assert grains["osrelease"] == "13" and grains["oscodename"] == "trixie"
+        assert (
+            grains["osarch"]
+            == subprocess.check_output(
+                ["dpkg", "--print-architecture"], text=True
+            ).strip()
+        )
+        assert grains["num_cpus"] > 0 and isinstance(grains["cpu_flags"], list)
+        assert "127.0.0.1" in grains["ipv4"] and grains["id"] == "one"
+        assert (
+            not {"disks", "gpus", "biosversion", "mem_total", "serialnumber"}
+            & grains.keys()
+        )
         assert call("one", "sample_alias.read") == {"one": "Debian"}
         assert call("one", "test.provider", "pkg") == {"one": "aptpkg"}
         print("pillar isolation, grains and compatibility providers passed")
