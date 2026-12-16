@@ -1,4 +1,4 @@
-> For current measurements and results, see [Phase 1B](#phase-1b--pr-5).
+> For current measurements and results, see [Phase 1C](#phase-1c).
 
 # Phase 1 reduction
 
@@ -375,3 +375,144 @@ CLI option sets before pruning them. Keep path and key validation in scope
 during any cache simplification. No full-lab equivalence, production
 certification, migration, merge or deployment occurred. Roll back this
 development change as a unit to ed72808e11 with separate cache directories.
+
+## Phase 1C
+
+Reference master `b32011b6f64572d7b406657a33e495c362d8af9f`. Runtime
+`1b549ee370`. Measured with `python3 docs/measure.py` after staging and
+`git ls-files 'salt/*.py' | xargs wc -l`. Counts include both compatibility
+and core. Test lines grew to cover additional behavior in the same suite.
+Percentages use unrounded counts. Negative reductions denote growth.
+
+| Measure | Original | Phase 1 | Phase 1B | Phase 1C | Reduction from 1B | Overall reduction |
+|---|---:|---:|---:|---:|---:|---:|
+| Tracked files | 6349 | 760 | 707 | 699 | 1.1% | 89.0% |
+| Python LOC | 1170059 | 288620 | 257647 | 248530 | 3.5% | 78.8% |
+| Salt files | 1047 | 458 | 406 | 397 | 2.2% | 62.1% |
+| Salt Python LOC | 553745 | 279657 | 248627 | 239440 | 3.7% | 56.8% |
+| Execution modules | 265 | 88 | 87 | 84 | 3.4% | 68.3% |
+| States | 127 | 35 | 35 | 35 | 0.0% | 72.4% |
+| Grains | 12 | 9 | 9 | 4 | 55.6% | 66.7% |
+| Utilities | 192 | 131 | 117 | 116 | 0.9% | 39.6% |
+| Other plugins | 193 | 73 | 59 | 59 | 0.0% | 69.4% |
+| Test files | 2452 | 2 | 2 | 2 | 0.0% | 99.9% |
+| Test tree lines | 612138 | 227 | 284 | 354 | -24.6% | 99.9% |
+| Runtime requirements | 59 | 36 | 31 | 30 | 3.2% | 49.2% |
+| Workflows | 31 | 1 | 1 | 1 | 0.0% | 96.8% |
+| Execution LOC | 210251 | 90249 | 86786 | 82610 | 4.8% | 60.7% |
+| State LOC | 66868 | 36800 | 34924 | 34063 | 2.5% | 49.1% |
+| Grain LOC | 4443 | 3587 | 3518 | 1141 | 67.6% | 74.3% |
+| Utility LOC | 100068 | 67512 | 53902 | 52451 | 2.7% | 47.6% |
+| Other plugin LOC | 49110 | 18766 | 14839 | 14777 | 0.4% | 69.9% |
+| Engine LOC | 30837 | 27453 | 24132 | 24035 | 0.4% | 22.1% |
+| Configuration LOC | 7382 | 5425 | 3414 | 3274 | 4.1% | 55.6% |
+| Loader LOC | 3946 | 3773 | 3566 | 3543 | 0.6% | 10.2% |
+| Transport LOC | 7035 | 6259 | 5964 | 5964 | 0.0% | 15.2% |
+| Channel LOC | 7527 | 2727 | 2496 | 2496 | 0.0% | 66.8% |
+| Client LOC | 15867 | 3597 | 3383 | 3383 | 0.0% | 78.7% |
+| Cluster package LOC | 15769 | 180 | 0 | 0 | unchanged | 100.0% |
+
+### What changed
+
+* `git diff --shortstat b32011b6f6 1b549ee370 -- salt` reports 9,884
+  deletions and 697 insertions. Net runtime deletion is **9,187 lines**.
+  Tests added 70 net lines. Git configuration parsing moved unchanged
+  (274 lines). The resolver helper moved after reducing 1,245 lines to 110.
+  Only its net loss counts. The compatibility tree holds 113,793 Python
+  lines. The other 125,647 include shared runtime and CLI code.
+* The installed wheel contained 397 salt/ files, 8,191,489 uncompressed
+  bytes, down from 8,491,431. A Python zipfile check verified the path set
+  and contents against every tracked package file. This excludes metadata,
+  caches and dependencies. The isolated Linux target resolved 30 distributions
+  including this project. The separate declared dependency count spans all
+  markers. Removed distro by sharing os-release detection with version
+  reporting. Phase 1B security floors, trust validation, provider packages
+  and build requirements remain. psutil already supplies process monitoring
+  and now supplies network addresses on minimal hosts lacking both network
+  CLIs. No compiler, OS matrix or extra test dependency was added.
+* The [grain audit](grains.md) records direct, targeting and indirect consumers.
+  core.py dropped from 2,966 to 1,016 lines. Removed hardware inventory,
+  per-disk probing, secure boot, trust store reporting, package metadata,
+  unused process fields, forward FQDN lookups, GPU and memory reporting.
+  The TLS trust path is independent. CPU flags, virtualization and LVM
+  still have formula readers. WMI identity inputs stay local.
+* Removed unsupported native service, IP, mount, account, timezone,
+  locale, package group, patch and repository logic. Retained bsdtar
+  detection for archive tooling and BSD/AIX partition labels as disk formats.
+  Kept generic Linux/POSIX and platform-specific Windows and Darwin branches.
+  Disabled native OS support does not limit external resource metadata.
+* Configuration rejects active retired services and multi-master settings.
+  Removed Thorium state dispatch, register persistence, SPM search roots,
+  failback settings, duplicate minion loader and scheduler leader selection.
+  Explicit base roots, a single scheduler, master liveness and the event
+  bus remain. Extension sync no longer renders a top file to choose environments.
+  Non-base sync fails before filesystem changes.
+
+### Remaining large components
+
+The [runtime audit](runtime-audit.md) tracks every Python file. These are
+current reasons for retaining the largest files. Further cuts should use
+fixtures for their specific interfaces.
+
+| Component | Lines | Required behavior and next check |
+|---|---:|---|
+| states/file | 8,447 | Managed files, ownership, serialization, links, recursive trees and dry runs. Replay conditional checkout calls. |
+| modules/file | 8,441 | Provider filesystem operations, hash and permission checks. Trace calls injected into other providers. |
+| minion | 5,670 | Authentication, job lifecycle, schedule, mine and resource loaders. Verify full wire registration. |
+| cmdmod | 5,200 | Shared provider commands, shell and Windows execution. Review shell and runas branches with fixtures. |
+| state | 4,934 | Highstate compiler, ordering, requisites and failure propagation. Review remaining environment arguments. |
+| modules/git | 3,982 | Formula checkout, configuration and revision operations. Exercise against a disposable local repository. |
+| master | 3,948 | Key exchange, authorization, pillar isolation, events and job return routing. Retain security checks. |
+| states/pkg | 3,721 | Installation, upgrade, removal and version handling. Exercise non-APT providers before narrowing aliases. |
+| aptpkg | 3,432 | Package discovery, repository and transaction operations. Add isolated repository mutation coverage. |
+| config | 3,010 | Daemon, client, root and security settings. Check remaining historical options against extension readers. |
+| utils/parsers | 3,000 | Retained CLI argument and targeting contracts. Audit inherited switches independently. |
+
+### Verification
+
+The local wrapper used a disposable Debian 13.8 arm64 root, Python 3.13.15,
+private network, mount and PID namespaces, loopback, synthetic fixtures,
+temporary keys and non-root daemons. The baseline and intermediate source
+runs used the same isolation. The wrapper paths below are local scratch
+paths, with D denoting the private temporary directory.
+
+```sh
+bash "$D/check" integration
+uv build --python "$D/env/bin/python" --out-dir "$D/dist4" "$D/src4"
+uv pip install --python "$D/env/bin/python" --target "$D/pkg4" "$D"/dist4/*.whl
+sudo -n unshare --net --mount --pid --fork --kill-child --mount-proc /bin/bash "$D/isolated" integration
+ruff check --no-cache --select F821 salt tests
+ruff check --no-cache tests docs
+git diff --check b32011b6f6
+```
+
+The wrapper runs `python -u /work/integration.py` in the isolated root.
+The first new network assertion failed on the minimal image. Adding the
+psutil fallback fixed it without changing the assertion. A later run selected
+an older wheel and failed the new multi-master rejection check. Selecting
+the current build and verifying package contents resolved the mismatch.
+The local harness still emits the client configuration fallback deprecation
+and shutdown warnings for unclosed event and master objects.
+
+Baseline, reduced source and final installed-wheel integration runs exited 0.
+The [hosted runtime check](https://github.com/Migijin/salt_zero/actions/runs/49921116403)
+also passed. Hosted commands were `docker build -f tests/Dockerfile -t reduced-salt .`
+and `docker run --rm --network none --init reduced-salt`, including pip check
+during the build. The two Ruff checks and diff whitespace check passed.
+No OS matrix or production highstate was run.
+
+A separate local probe called `salt.loader.grains(opts, force_refresh=True)`
+six times on a synthetic minion and counted subprocess.Popen audit events by
+basename. In the same minimal Debian root, the reference produced 73 keys
+and launched which twice and dpkg once per warm refresh. The final wheel
+produced 35 keys and launched dpkg once. Median of the five warm samples
+fell from 191.65 ms to 93.50 ms. First calls took 2,325 ms and 1,713 ms
+respectively. Timing depends on load, installation layout and available
+binaries. An intermediate probe during integration took 296 ms warm.
+This is a diagnostic sample, not a performance guarantee.
+
+The gate covers Debian and synthetic cases. It does not certify Ubuntu,
+Raspberry Pi OS, macOS or Windows execution, PAM login, full resource
+publication, dynamic formula parity or coexistence on production hosts.
+No POP or transport redesign was attempted. Revert the PR to restore the
+Phase 1B runtime and previous discovery behavior.
