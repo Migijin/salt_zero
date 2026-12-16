@@ -1,4 +1,5 @@
 import os
+import pickle
 import pwd
 import secrets
 import signal
@@ -19,6 +20,7 @@ import salt.utils.mount
 import salt.utils.pkg.deb
 import yaml
 
+import salt.acl
 import salt.auth
 import salt.client
 import salt.config
@@ -26,6 +28,7 @@ import salt.key
 import salt.loader
 import salt.loader.context
 import salt.minion
+import salt.pillar
 import salt.runners.winrepo
 import salt.utils.dateutils
 import salt.utils.extmods
@@ -40,6 +43,7 @@ def exercise(root: Path, children: list) -> None:
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
         {"multimaster": True},
+        {"master_tops": {"fixture": {}}},
         {"cluster_id": "demo"},
         {"beacons": {"demo": {}}},
         {"engines": ["demo"]},
@@ -190,11 +194,27 @@ blocked:
             raise AssertionError((kernel, distro, role))
 
     context = salt.loader.context.resource_ctxvar
-    fixture = SimpleNamespace(
-        resource_funcs={
-            "vm.grains": lambda: {"id": context.get()["id"], "os": "FreeBSD"}
-        }
+    for module, cls in (
+        (salt.acl, salt.acl.ClientACL),
+        (salt.pillar, salt.pillar.Pillar),
+    ):
+        assert not hasattr(module, "__path__")
+        assert pickle.loads(pickle.dumps(cls)) is cls
+    plugins = root / "plugins"
+    pillar_dir = plugins / "pillar"
+    pillar_dir.mkdir(parents=True)
+    (pillar_dir / "fixture.py").write_text(
+        'def ext_pillar(minion_id, pillar): return {"owner": minion_id}\n'
     )
+    vm = plugins / "resources" / "vm"
+    vm.mkdir(parents=True)
+    (vm / "__init__.py").write_text(
+        'def grains(): return {"id": __resource__["id"], "os": "FreeBSD"}\n'
+    )
+    plugin_opts = {**options, "extension_modules": str(plugins)}
+    external = salt.loader.pillars(plugin_opts, {})
+    assert external["fixture"]("one", {}) == {"owner": "one"}
+    fixture = SimpleNamespace(resource_funcs=salt.loader.resource(plugin_opts))
     assert salt.minion.Minion._collect_resource_grains(fixture, {"vm": ["a", "b"]}) == {
         "vm:a": {"id": "a", "os": "FreeBSD"},
         "vm:b": {"id": "b", "os": "FreeBSD"},

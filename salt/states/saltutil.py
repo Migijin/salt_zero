@@ -113,20 +113,6 @@ def sync_executors(name, **kwargs):
     return _sync_single(name, "executors", **kwargs)
 
 
-def sync_log_handlers(name, **kwargs):
-    """
-    Performs the same task as saltutil.sync_log_handlers module
-    See :mod:`saltutil module for full list of options <salt.modules.saltutil>`
-
-    .. code-block:: yaml
-
-        sync_everything:
-          saltutil.sync_log_handlers:
-            - refresh: True
-    """
-    return _sync_single(name, "log_handlers", **kwargs)
-
-
 def sync_modules(name, **kwargs):
     """
     Performs the same task as saltutil.sync_modules module
@@ -237,20 +223,6 @@ def sync_states(name, **kwargs):
             - refresh: True
     """
     return _sync_single(name, "states", **kwargs)
-
-
-def sync_tops(name, **kwargs):
-    """
-    Performs the same task as saltutil.sync_tops module
-    See :mod:`saltutil module for full list of options <salt.modules.saltutil>`
-
-    .. code-block:: yaml
-
-        sync_everything:
-          saltutil.sync_tops:
-            - refresh: True
-    """
-    return _sync_single(name, "tops", **kwargs)
 
 
 def sync_resources(name, **kwargs):

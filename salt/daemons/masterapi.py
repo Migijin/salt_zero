@@ -459,7 +459,6 @@ class RemoteFuncs:
         self.opts = opts
         self.event = None
         self.ckminions = None
-        self.tops = None
         self.local = None
         self.mminion = None
         self.cache = None
@@ -471,8 +470,6 @@ class RemoteFuncs:
             listen=False,
         )
         self.ckminions = salt.utils.minions.CkMinions.factory(opts)
-        # Create the tops dict for loading external top data
-        self.tops = salt.loader.tops(self.opts)
         # Make a client
         self.local = salt.client.get_local_client(mopts=self.opts)
         # Create the master minion to access the external job cache
@@ -557,42 +554,6 @@ class RemoteFuncs:
         mopts["jinja_trim_blocks"] = self.opts["jinja_trim_blocks"]
         return mopts
 
-    def _master_tops(self, load, skip_verify=False):
-        """
-        Return the results from master_tops if configured
-        """
-        if not skip_verify:
-            if "id" not in load:
-                log.error("Received call for external nodes without an id")
-                return {}
-            if not salt.utils.verify.valid_id(self.opts, load["id"]):
-                return {}
-        # Evaluate all configured master_tops interfaces
-
-        opts = {}
-        grains = {}
-        ret = {}
-
-        if "opts" in load:
-            opts = load["opts"]
-            if "grains" in load["opts"]:
-                grains = load["opts"]["grains"]
-        for fun in self.tops:
-            if fun not in self.opts.get("master_tops", {}):
-                continue
-            try:
-                ret = salt.utils.dictupdate.merge(
-                    ret, self.tops[fun](opts=opts, grains=grains), merge_lists=True
-                )
-            except Exception as exc:  # pylint: disable=broad-except
-                # If anything happens in the top generation, log it and move on
-                log.error(
-                    "Top function %s failed with error %s for minion %s",
-                    fun,
-                    exc,
-                    load["id"],
-                )
-        return ret
 
     def _mine_get(self, load, skip_verify=False):
         """
@@ -1101,10 +1062,6 @@ class RemoteFuncs:
         if self.mminion is not None:
             self.mminion.destroy()
             self.mminion = None
-        if self.tops is not None:
-            if hasattr(self.tops, "destroy"):
-                self.tops.destroy()
-            self.tops = None
         if self.cache is not None:
             if hasattr(self.cache, "destroy"):
                 self.cache.destroy()

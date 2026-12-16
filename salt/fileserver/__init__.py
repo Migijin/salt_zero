@@ -884,7 +884,6 @@ class FSChan:
                 self.opts["__fs_update"] = True
         else:
             self.fs.update()
-        self.cmd_stub = {"master_tops": {}, "ext_nodes": {}}
 
     def send(
         self, load, tries=None, timeout=None, raw=False
@@ -896,8 +895,6 @@ class FSChan:
             log.error("Malformed request, no cmd: %s", load)
             return {}
         cmd = load["cmd"].lstrip("_")
-        if cmd in self.cmd_stub:
-            return self.cmd_stub[cmd]
         if not hasattr(self.fs, cmd):
             log.error("Malformed request, invalid cmd: %s", load)
             return {}

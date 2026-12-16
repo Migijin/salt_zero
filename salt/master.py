@@ -95,7 +95,7 @@ class _ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
     the task's context).  That means anything the AES/ClearFuncs handlers
     offload with ``run_in_executor(None, sync_impl, ...)`` runs with an
     empty :data:`salt.utils.ctx.request_ctxvar`, and the logging enrichers
-    in :mod:`salt._logging.impl` cannot annotate the record with the JID /
+    in :mod:`salt._logging` cannot annotate the record with the JID /
     minion id set by ``MWorker._handle_aes``.
 
     Installing an instance of this class as the loop's default executor
@@ -107,8 +107,6 @@ class _ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
     def submit(self, fn, /, *args, **kwargs):
         ctx = contextvars.copy_context()
         return super().submit(ctx.run, fn, *args, **kwargs)
-
-
 
 
 class SMaster:
@@ -1663,7 +1661,6 @@ class AESFuncs(TransportMethods):
 
     expose_methods = (
         "verify_minion",
-        "_master_tops",
         "_master_opts",
         "_mine_get",
         "_mine",
@@ -1944,11 +1941,6 @@ class AESFuncs(TransportMethods):
     def verify_minion(self, id_, token):
         return self.__verify_minion(id_, token)
 
-    def _master_tops(self, load):
-        load = self.__verify_load(load, ("id",))
-        if load is False:
-            return {}
-        return self.masterapi._master_tops(load, skip_verify=True)
 
     def _master_opts(self, load):
         mopts = {}

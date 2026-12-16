@@ -35,80 +35,25 @@ from .lazy import SALT_BASE_PATH, FilterDictWrapper, LazyLoader
 
 log = logging.getLogger(__name__)
 
-# Because on the cloud drivers we do `from salt.cloud.libcloudfuncs import *`
-# which simplifies code readability, it adds some unsupported functions into
-# the driver's module scope.
-# We list un-supported functions here. These will be removed from the loaded.
-#  TODO:  remove the need for this cross-module code. Maybe use NotImplemented
-LIBCLOUD_FUNCS_NOT_SUPPORTED = (
-    "parallels.avail_sizes",
-    "parallels.avail_locations",
-    "proxmox.avail_sizes",
-)
-
 SALT_INTERNAL_LOADERS_PATHS = (
     str(SALT_BASE_PATH / "auth"),
     str(SALT_BASE_PATH / "cache"),
-    str(SALT_BASE_PATH / "client" / "ssh" / "wrapper"),
-    str(SALT_BASE_PATH / "cloud" / "clouds"),
     str(SALT_BASE_PATH / "executors"),
     str(SALT_BASE_PATH / "fileserver"),
     str(SALT_BASE_PATH / "grains"),
-    str(SALT_BASE_PATH / "log_handlers"),
     str(SALT_BASE_PATH / "matchers"),
     str(SALT_BASE_PATH / "modules"),
-    str(SALT_BASE_PATH / "netapi"),
     str(SALT_BASE_PATH / "output"),
     str(SALT_BASE_PATH / "pillar"),
     str(SALT_BASE_PATH / "resources"),
     str(SALT_BASE_PATH / "renderers"),
     str(SALT_BASE_PATH / "returners"),
-    str(SALT_BASE_PATH / "roster"),
     str(SALT_BASE_PATH / "runners"),
     str(SALT_BASE_PATH / "serializers"),
-    str(SALT_BASE_PATH / "spm" / "pkgdb"),
-    str(SALT_BASE_PATH / "spm" / "pkgfiles"),
     str(SALT_BASE_PATH / "states"),
-    str(SALT_BASE_PATH / "tops"),
     str(SALT_BASE_PATH / "utils"),
     str(SALT_BASE_PATH / "wheel"),
 )
-
-
-def static_loader(
-    opts,
-    ext_type,
-    tag,
-    pack=None,
-    int_type=None,
-    ext_dirs=True,
-    ext_type_dirs=None,
-    base_path=None,
-    filter_name=None,
-    loaded_base_name=None,
-):
-    funcs = LazyLoader(
-        _module_dirs(
-            opts,
-            ext_type,
-            tag,
-            int_type,
-            ext_dirs,
-            ext_type_dirs,
-            base_path,
-        ),
-        opts,
-        tag=tag,
-        pack=pack,
-        loaded_base_name=loaded_base_name,
-    )
-    ret = {}
-    funcs._load_all()
-    if filter_name:
-        funcs = FilterDictWrapper(funcs, filter_name)
-    for key in funcs:
-        ret[key] = funcs[key]
-    return ret
 
 
 def _module_dirs(
@@ -298,7 +243,7 @@ def _module_dirs(
         + entry_point_per_type
         + ext_type_types
         + sys_per_type
-        + sys_types
+        + ([] if kind == "pillar" and base_path is None else sys_types)
     )
 
 
@@ -861,27 +806,6 @@ def pillars(opts, functions, context=None, pillar=None, loaded_base_name=None):
     return FilterDictWrapper(ret, ".ext_pillar")
 
 
-def tops(opts, loaded_base_name=None):
-    """
-    Returns the tops modules
-
-    :param dict opts: The Salt options dictionary
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-    """
-    if "master_tops" not in opts:
-        return {}
-    whitelist = list(opts["master_tops"].keys())
-    ret = LazyLoader(
-        _module_dirs(opts, "tops", "top"),
-        opts,
-        tag="top",
-        whitelist=whitelist,
-        loaded_base_name=loaded_base_name,
-    )
-    return FilterDictWrapper(ret, ".top")
-
-
 def wheels(opts, whitelist=None, context=None, loaded_base_name=None):
     """
     Returns the wheels modules
@@ -1104,26 +1028,6 @@ def states(
         pack_self="__states__",
         loaded_base_name=loaded_base_name,
     )
-
-
-def log_handlers(opts, loaded_base_name=None):
-    """
-    Returns the custom logging handler modules
-
-    :param dict opts: The Salt options dictionary
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-    """
-    ret = LazyLoader(
-        _module_dirs(
-            opts,
-            "log_handlers",
-        ),
-        opts,
-        tag="log_handlers",
-        loaded_base_name=loaded_base_name,
-    )
-    return FilterDictWrapper(ret, ".setup_handlers")
 
 
 def render(
@@ -1484,25 +1388,6 @@ def grains(opts, force_refresh=False, proxy=None, context=None, loaded_base_name
     funcs.clean_modules()
 
     return salt.utils.data.decode(grains_data, preserve_tuples=True)
-
-
-# TODO: get rid of? Does anyone use this? You should use raw() instead
-def call(fun, **kwargs):
-    """
-    Directly call a function inside a loader directory
-    """
-    args = kwargs.get("args", [])
-    dirs = kwargs.get("dirs", [])
-    loaded_base_name = kwargs.pop("loaded_base_name", None)
-
-    funcs = LazyLoader(
-        _module_dirs({}, "modules", ext_dirs=False) + dirs,
-        None,
-        tag="modules",
-        virtual_enable=False,
-        loaded_base_name=loaded_base_name,
-    )
-    return funcs[fun](*args)
 
 
 def runner(opts, utils=None, context=None, whitelist=None, loaded_base_name=None):
