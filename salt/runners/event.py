@@ -23,7 +23,7 @@ def send(tag, data=None):
     Note that event tags will *not* be namespaced like events sent with the
     ``fire_event`` requisite! Whereas events produced from ``fire_event`` are
     prefixed with ``salt/state_result/<jid>/<minion_id>/<name>``, events sent
-    using this runner module will have no such prefix. Make sure your reactors
+    using this runner module will have no such prefix. Make sure event listeners
     don't expect a prefix!
 
     :param tag: the tag to send with the event

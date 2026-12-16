@@ -53,7 +53,8 @@ def _get_modules_conf():
     Return location of modules config file.
     Default: /etc/modules
     """
-    if "systemd" in __grains__:
+    # Use the same presence check as the retired systemd version grain.
+    if salt.utils.path.which("systemctl") and salt.utils.path.which("localectl"):
         return "/etc/modules-load.d/salt_managed.conf"
     return "/etc/modules"
 
@@ -142,14 +143,6 @@ def available():
         for fn_ in files:
             if ".ko" in fn_:
                 ret.append(fn_[: fn_.index(".ko")].replace("-", "_"))
-
-    if "Arch" in __grains__["os_family"]:
-        # Sadly this path is relative to kernel major version but ignores minor version
-        mod_dir_arch = "/lib/modules/extramodules-" + os.uname()[2][0:3] + "-ARCH"
-        for root, dirs, files in salt.utils.path.os_walk(mod_dir_arch):
-            for fn_ in files:
-                if ".ko" in fn_:
-                    ret.append(fn_[: fn_.index(".ko")].replace("-", "_"))
 
     return sorted(list(ret))
 

@@ -37,15 +37,15 @@ __virtualname__ = "user"
 
 def __virtual__():
     """
-    Set the user module if the kernel is Linux, OpenBSD, NetBSD or AIX
+    Set the user module if the kernel is Linux
     """
 
-    if HAS_PWD and __grains__["kernel"] in ("Linux", "OpenBSD", "NetBSD", "AIX"):
+    if HAS_PWD and __grains__["kernel"] == "Linux":
         return __virtualname__
     return (
         False,
         "useradd execution module not loaded: either pwd python library not available"
-        " or system not one of Linux, OpenBSD, NetBSD or AIX",
+        " or system not one of Linux",
     )
 
 
@@ -63,7 +63,7 @@ def _get_gecos(name, root=None):
     """
     Retrieve GECOS field info and return it in dictionary form
     """
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         getpwnam = functools.partial(_getpwnam, root=root)
     else:
         getpwnam = functools.partial(pwd.getpwnam)
@@ -130,7 +130,7 @@ def _update_gecos(name, key, value, root=None):
 
     cmd = [_which("usermod")]
 
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         cmd.extend(("-R", root))
     cmd.extend(("-c", _build_gecos(gecos_data), name))
 
@@ -153,7 +153,6 @@ def add(
     homephone="",
     other="",
     createhome=True,
-    loginclass=None,
     nologinit=False,
     root=None,
     usergroup=None,
@@ -204,9 +203,6 @@ def add(
     createhome
         Create the user's home directory
 
-    loginclass
-        Login class for the new account (OpenBSD)
-
     nologinit
         Do not add the user to the lastlog and faillog databases
 
@@ -242,39 +238,20 @@ def add(
                 log.warning("'usergroup' is only supported on GNU/Linux hosts.")
     elif groups is not None and name in groups:
         defs_file = "/etc/login.defs"
-        if __grains__["kernel"] != "OpenBSD":
-            try:
-                with salt.utils.files.fopen(defs_file) as fp_:
-                    for line in fp_:
-                        line = salt.utils.stringutils.to_unicode(line)
-                        if "USERGROUPS_ENAB" not in line[:15]:
-                            continue
+        try:
+            with salt.utils.files.fopen(defs_file) as fp_:
+                for line in fp_:
+                    line = salt.utils.stringutils.to_unicode(line)
+                    if "USERGROUPS_ENAB" not in line[:15]:
+                        continue
 
-                        if "yes" in line:
-                            cmd.extend(["-g", __salt__["file.group_to_gid"](name)])
+                    if "yes" in line:
+                        cmd.extend(["-g", __salt__["file.group_to_gid"](name)])
 
-                        # We found what we wanted, let's break out of the loop
-                        break
-            except OSError:
-                log.debug(
-                    "Error reading %s", defs_file, exc_info_on_loglevel=logging.DEBUG
-                )
-        else:
-            usermgmt_file = "/etc/usermgmt.conf"
-            try:
-                with salt.utils.files.fopen(usermgmt_file) as fp_:
-                    for line in fp_:
-                        line = salt.utils.stringutils.to_unicode(line)
-                        if "group" not in line[:5]:
-                            continue
-
-                        cmd.extend(["-g", line.split()[-1]])
-
-                        # We found what we wanted, let's break out of the loop
-                        break
-            except OSError:
-                # /etc/usermgmt.conf not present: defaults will be used
-                pass
+                    # We found what we wanted, let's break out of the loop
+                    break
+        except OSError:
+            log.debug("Error reading %s", defs_file, exc_info_on_loglevel=logging.DEBUG)
 
     # Setting usergroup to False adds a command argument. If
     # usergroup is None, no arguments are added to allow useradd to go
@@ -285,7 +262,7 @@ def add(
     if createhome:
         if not local:
             cmd.append("-m")
-    elif __grains__["kernel"] != "NetBSD" and __grains__["kernel"] != "OpenBSD":
+    else:
         cmd.append("-M")
 
     if nologinit:
@@ -294,23 +271,15 @@ def add(
     if home is not None:
         cmd.extend(["-d", home])
 
-    if not unique and __grains__["kernel"] != "AIX":
+    if not unique:
         cmd.append("-o")
 
-    if (
-        system
-        and __grains__["kernel"] != "NetBSD"
-        and __grains__["kernel"] != "OpenBSD"
-    ):
+    if system:
         cmd.append("-r")
-
-    if __grains__["kernel"] == "OpenBSD":
-        if loginclass is not None:
-            cmd.extend(["-L", loginclass])
 
     cmd.append(name)
 
-    if root is not None and not local and __grains__["kernel"] != "AIX":
+    if root is not None and (not local):
         cmd.extend(("-R", root))
 
     ret = __salt__["cmd.run_all"](cmd, python_shell=False)
@@ -374,17 +343,12 @@ def delete(name, remove=False, force=False, root=None, local=False):
     if remove:
         cmd.append("-r")
 
-    if (
-        force
-        and __grains__["kernel"] != "OpenBSD"
-        and __grains__["kernel"] != "AIX"
-        and not local
-    ):
+    if force and (not local):
         cmd.append("-f")
 
     cmd.append(name)
 
-    if root is not None and __grains__["kernel"] != "AIX" and not local:
+    if root is not None and (not local):
         cmd.extend(("-R", root))
 
     ret = __salt__["cmd.run_all"](cmd, python_shell=False)
@@ -432,7 +396,7 @@ def getent(refresh=False, root=None):
         return __context__["user.getent"]
 
     ret = []
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         getpwall = functools.partial(_getpwall, root=root)
     else:
         getpwall = functools.partial(pwd.getpwall)
@@ -456,10 +420,10 @@ def _chattrib(name, key, value, param, persist=False, root=None):
 
     cmd = [_which("usermod")]
 
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         cmd.extend(("-R", root))
 
-    if persist and __grains__["kernel"] != "OpenBSD":
+    if persist:
         cmd.append("-m")
 
     cmd.extend((param, value, name))
@@ -592,35 +556,25 @@ def chgroups(name, groups, append=False, root=None):
 
     cmd = [_which("usermod")]
 
-    if __grains__["kernel"] != "OpenBSD":
-        if append and __grains__["kernel"] != "AIX":
-            cmd.append("-a")
-        cmd.append("-G")
-    else:
-        if append:
-            cmd.append("-G")
-        else:
-            cmd.append("-S")
+    if append:
+        cmd.append("-a")
+    cmd.append("-G")
 
-    if append and __grains__["kernel"] == "AIX":
-        cmd.extend([",".join(ugrps) + "," + ",".join(groups), name])
-    else:
-        cmd.extend([",".join(groups), name])
+    cmd.extend([",".join(groups), name])
 
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         cmd.extend(("-R", root))
 
     result = __salt__["cmd.run_all"](cmd, python_shell=False)
     # try to fallback on gpasswd to add user to localgroups
     # for old lib-pamldap support
-    if __grains__["kernel"] != "OpenBSD" and __grains__["kernel"] != "AIX":
-        if result["retcode"] != 0 and "not found in" in result["stderr"]:
-            ret = True
-            for group in groups:
-                cmd = ["gpasswd", "-a", name, group]
-                if __salt__["cmd.retcode"](cmd, python_shell=False) != 0:
-                    ret = False
-            return ret
+    if result["retcode"] != 0 and "not found in" in result["stderr"]:
+        ret = True
+        for group in groups:
+            cmd = ["gpasswd", "-a", name, group]
+            if __salt__["cmd.retcode"](cmd, python_shell=False) != 0:
+                ret = False
+        return ret
     return result["retcode"] == 0
 
 
@@ -725,43 +679,6 @@ def chother(name, other, root=None):
     return _update_gecos(name, "other", other, root=root)
 
 
-def chloginclass(name, loginclass, root=None):
-    """
-    Change the default login class of the user
-
-    name
-        User to modify
-
-    loginclass
-        Login class for the new account
-
-    root
-        Directory to chroot into
-
-    .. note::
-        This function only applies to OpenBSD systems.
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' user.chloginclass foo staff
-    """
-    if __grains__["kernel"] != "OpenBSD":
-        return False
-
-    if loginclass == get_loginclass(name):
-        return True
-
-    cmd = [_which("usermod"), "-L", loginclass, name]
-
-    if root is not None and __grains__["kernel"] != "AIX":
-        cmd.extend(("-R", root))
-
-    __salt__["cmd.run"](cmd, python_shell=False)
-    return get_loginclass(name) == loginclass
-
-
 def info(name, root=None):
     """
     Return user information
@@ -785,7 +702,7 @@ def info(name, root=None):
     #
     # Please, note that if the non-root /etc/passwd file is long the
     # iteration can be slow.
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         getpwnam = functools.partial(_getpwnam, root=root)
     else:
         getpwnam = functools.partial(pwd.getpwnam)
@@ -796,37 +713,6 @@ def info(name, root=None):
         return {}
     else:
         return _format_info(data)
-
-
-def get_loginclass(name):
-    """
-    Get the login class of the user
-
-    name
-        User to get the information
-
-    .. note::
-        This function only applies to OpenBSD systems.
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' user.get_loginclass foo
-    """
-    if __grains__["kernel"] != "OpenBSD":
-        return False
-    userinfo = __salt__["cmd.run_stdout"](["userinfo", name], python_shell=False)
-    for line in userinfo.splitlines():
-        if line.startswith("class"):
-            try:
-                ret = line.split(None, 1)[1]
-                break
-            except (ValueError, IndexError):
-                continue
-    else:
-        ret = ""
-    return ret
 
 
 def _format_info(data):
@@ -903,7 +789,7 @@ def list_users(root=None):
 
         salt '*' user.list_users
     """
-    if root is not None and __grains__["kernel"] != "AIX":
+    if root is not None:
         getpwall = functools.partial(_getpwall, root=root)
     else:
         getpwall = functools.partial(pwd.getpwall)

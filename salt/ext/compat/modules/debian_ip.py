@@ -41,7 +41,7 @@ __virtualname__ = "ip"
 
 def __virtual__():
     """
-    Confine this module to Debian- and Alpine-based distros that manage
+    Confine this module to Debian-based distros that manage
     networking with ifupdown (``/etc/network/interfaces``).
 
     On netplan-based systems (Ubuntu 18.04+ and Debian where netplan is the
@@ -49,7 +49,7 @@ def __virtual__():
     provider claims the ``ip`` virtual instead, because writing
     ``/etc/network/interfaces`` there has no effect (issue #62219).
     """
-    if __grains__["os_family"] not in ("Debian", "Alpine"):
+    if __grains__['os_family'] != 'Debian':
         return (
             False,
             "The debian_ip module could not be loaded: unsupported OS family",

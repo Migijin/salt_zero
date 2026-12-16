@@ -848,7 +848,6 @@ class State:
         proxy=None,
         context=None,
         mocked=False,
-        loader="states",
         initial_pillar=None,
         file_client=None,
         _invocation_id=None,
@@ -875,11 +874,9 @@ class State:
             "proxy": proxy,
             "context": context,
             "mocked": mocked,
-            "loader": loader,
             "initial_pillar": initial_pillar,
             "_invocation_id": _invocation_id,
         }
-        self.states_loader = loader
         if "grains" not in opts:
             opts["grains"] = salt.loader.grains(opts)
         self.opts = opts
@@ -1420,35 +1417,27 @@ class State:
         self.__run_num = 0
 
     def _load_states(self):
-        """
-        Read the state loader value and loadup the correct states subsystem
-        """
-        if self.states_loader == "thorium":
-            self.states = salt.loader.thorium(
-                self.opts, self.functions, {}
-            )  # TODO: Add runners, proxy?
-        else:
-            self.states = salt.loader.states(
-                self.opts,
-                self.functions,
-                self.utils,
-                self.serializers,
-                context=self.state_con,
-                proxy=self.proxy,
-                file_client=salt.fileclient.ContextlessFileClient(self.file_client),
-                # Expose ``__minion__`` to state modules in resource context
-                # as the escape hatch back to the managing minion's loader.
-                # In non-resource context this is None and the dunder isn't
-                # packed.
-                minion_mods=self.minion_functions,
-                # Two-loader propagation for ``whitelist_modules``:  give
-                # state modules the unfiltered inner exec-module loader as
-                # ``__salt__`` so trusted shipped code (e.g. ``file.managed``
-                # calling ``__salt__['file.source_list']``) is not gated,
-                # while wire dispatch and any ``__wire_salt__`` consumer
-                # (``salt.states.module.run`` / ``.function``) stay gated.
-                dunder_salt=getattr(self.functions, "_dunder_salt", None),
-            )
+        self.states = salt.loader.states(
+            self.opts,
+            self.functions,
+            self.utils,
+            self.serializers,
+            context=self.state_con,
+            proxy=self.proxy,
+            file_client=salt.fileclient.ContextlessFileClient(self.file_client),
+            # Expose ``__minion__`` to state modules in resource context
+            # as the escape hatch back to the managing minion's loader.
+            # In non-resource context this is None and the dunder isn't
+            # packed.
+            minion_mods=self.minion_functions,
+            # Two-loader propagation for ``whitelist_modules``:  give
+            # state modules the unfiltered inner exec-module loader as
+            # ``__salt__`` so trusted shipped code (e.g. ``file.managed``
+            # calling ``__salt__['file.source_list']``) is not gated,
+            # while wire dispatch and any ``__wire_salt__`` consumer
+            # (``salt.states.module.run`` / ``.function``) stay gated.
+            dunder_salt=getattr(self.functions, "_dunder_salt", None),
+        )
 
     def load_modules(self, data=None, proxy=None):
         """
@@ -4767,9 +4756,7 @@ class BaseHighState:
 
 
 # The stack of active HighState objects during a state run is kept per
-# execution context rather than on the class, so concurrent runs -- e.g.
-# reactor orchestrations rendered in parallel reactor worker threads -- each
-# get their own stack instead of corrupting a shared class-level list
+# execution context so concurrent runs each have their own stack.
 # (#63056). This mirrors salt.loader's loader_ctxvar.
 if contextvars is not None:
     _active_highstates = contextvars.ContextVar("salt_active_highstates")
@@ -4797,7 +4784,6 @@ class HighState(BaseHighState):
         proxy=None,
         context=None,
         mocked=False,
-        loader="states",
         initial_pillar=None,
         file_client=None,
     ):
@@ -4822,7 +4808,6 @@ class HighState(BaseHighState):
                 proxy=proxy,
                 context=context,
                 mocked=mocked,
-                loader=loader,
                 initial_pillar=initial_pillar,
                 file_client=self.client,
             )

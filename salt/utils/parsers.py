@@ -1135,7 +1135,7 @@ class TargetOptionsMixIn(metaclass=MixInMeta):
                 "Instead of using shell globs to evaluate the target "
                 "use a grain value to identify targets, the syntax "
                 "for the target is the grain key followed by a glob"
-                'expression: "os:Arch*".'
+                'expression: "os:Debian*".'
             ),
         )
         group.add_option(
@@ -1147,7 +1147,7 @@ class TargetOptionsMixIn(metaclass=MixInMeta):
                 "Instead of using shell globs to evaluate the target "
                 "use a grain value to identify targets, the syntax "
                 "for the target is the grain key followed by a pcre "
-                'regular expression: "os:Arch.*".'
+                'regular expression: "os:Debian.*".'
             ),
         )
         group.add_option(
@@ -1234,7 +1234,7 @@ class ExtendedTargetOptionsMixIn(TargetOptionsMixIn):
                 "target matching. The compound target is space delimited, "
                 "targets other than globs are preceded with an identifier "
                 "matching the specific targets argument type: salt "
-                "'G@os:RedHat and webser* or E@database.*'."
+                "'G@os:Debian and webser* or E@database.*'."
             ),
         )
         group.add_option(

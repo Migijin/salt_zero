@@ -116,3 +116,21 @@ Windows update and winrepo paths offline. No endpoint census was attempted.
 
 [Runtime audit](runtime-audit.md) records direct consumers, loader names and
 the disposition of the Phase 1 Python files.
+
+## Phase 1C platform boundary
+
+Daemon startup accepts Linux IDs debian, ubuntu and raspbian from os-release.
+Raspberry Pi OS reporting debian retains Debian identity. Only minions also
+accept Darwin and Windows. The native check does not constrain external
+resource types. See the [grain allowlist](grains.md) for producer and consumer
+edges. Windows, Chocolatey, WinRepo, macOS and Homebrew paths remain in scope.
+Debian exercises aptpkg. Other native environments have no execution evidence
+in this pass. There is no equivalent macOS provider for every Linux state.
+
+Retained disk.blkid feeds mount resolution and disk.fstype is referenced by
+checkout code. Alternatives uses update-alternatives for install, remove and
+auto, plus show_current. Computer name and description operations remain.
+Systemd, Debian service and Ubuntu fallback dispatch remain. Extension sync
+accepts base and single-element base collections, defaults to base and rejects
+other environments before cache changes. Enabled reactor, engine, beacon,
+Thorium root and multi-master options are configuration errors.

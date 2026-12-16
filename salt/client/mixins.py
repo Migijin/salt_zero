@@ -420,7 +420,7 @@ class SyncClientMixin(ClientStateMixin):
                 func = self.functions[fun]
                 # Reset retcode so a value set by a previous call on a
                 # reused client (e.g. the master's ClearFuncs.wheel_, one
-                # per MWorker, or a cached reactor client) cannot leak into
+                # per MWorker, or a cached client) cannot leak into
                 # this call -- low() otherwise never clears it.
                 if isinstance(self.context, dict):
                     self.context["retcode"] = 0

@@ -92,7 +92,6 @@ def _changes(
     workphone="",
     homephone="",
     other="",
-    loginclass=None,
     date=None,
     mindays=0,
     maxdays=999999,
@@ -312,11 +311,6 @@ def _changes(
         lusr["other"] = salt.utils.data.decode(lusr["other"])
         if lusr["other"] != other:
             change["other"] = other
-    # OpenBSD/FreeBSD login class
-    if __grains__["kernel"] in ("OpenBSD", "FreeBSD"):
-        if loginclass:
-            if __salt__["user.get_loginclass"](name) != loginclass:
-                change["loginclass"] = loginclass
 
     errors = []
     if not allow_uid_change and "uid" in change:
@@ -362,7 +356,6 @@ def present(
     workphone=None,
     homephone=None,
     other=None,
-    loginclass=None,
     date=None,
     mindays=None,
     maxdays=None,
@@ -483,13 +476,10 @@ def present(
 
     password
         A password hash to set for the user. Updating a password on an existing
-        account is only supported on Linux, FreeBSD, NetBSD, OpenBSD, and Solaris.
+        account is only supported on Linux.
         If the ``empty_password`` argument is set to ``True`` then ``password``
         is ignored. For Windows this is the plain text password. For Linux, the
         hash can be generated with ``mkpasswd -m sha-256``.
-
-    .. versionchanged:: 0.16.0
-       BSD support added.
 
     hash_password
         Set to True to hash the clear text password. Default is ``False``.
@@ -521,11 +511,7 @@ def present(
         Choose UID in the range of FIRST_SYSTEM_UID and LAST_SYSTEM_UID, Default is
         ``False``.
 
-    loginclass
-        The login class, defaults to empty
-        (BSD only)
-
-    User comment field (GECOS) support (currently Linux, BSD, and MacOS
+    User comment field (GECOS) support (currently Linux and MacOS
     only):
 
     The below values should be specified as strings to avoid ambiguities when
@@ -779,7 +765,6 @@ def present(
             workphone,
             homephone,
             other,
-            loginclass,
             date,
             mindays,
             maxdays,
@@ -823,8 +808,6 @@ def present(
         # The user is present
         if "shadow.info" in __salt__:
             lshad = __salt__["shadow.info"](name)
-        if __grains__["kernel"] in ("OpenBSD", "FreeBSD"):
-            lcpre = __salt__["user.get_loginclass"](name)
         pre = __salt__["user.info"](name, **_get_root_args(local))
 
         # Make changes
@@ -961,8 +944,6 @@ def present(
         spost = {}
         if "shadow.info" in __salt__ and lshad["passwd"] != password:
             spost = __salt__["shadow.info"](name)
-        if __grains__["kernel"] in ("OpenBSD", "FreeBSD"):
-            lcpost = __salt__["user.get_loginclass"](name)
         # See if anything changed
         for key in post:
             if post[key] != pre[key]:
@@ -978,8 +959,6 @@ def present(
             ret["changes"]["passwd"] = "XXX-REDACTED-XXX"
             ret["changes"].pop("password_changed", None)
             ret["changes"].pop("lstchg", None)
-        if __grains__["kernel"] in ("OpenBSD", "FreeBSD") and lcpost != lcpre:
-            ret["changes"]["loginclass"] = lcpost
         if ret["changes"]:
             ret["comment"] = f"Updated user {name}"
         changes = _changes(
@@ -1000,7 +979,6 @@ def present(
             workphone,
             homephone,
             other,
-            loginclass,
             date,
             mindays,
             maxdays,
@@ -1080,7 +1058,6 @@ def present(
                 "other": other,
                 "createhome": createhome,
                 "nologinit": nologinit,
-                "loginclass": loginclass,
                 "local": local,
                 "usergroup": usergroup,
             }
@@ -1255,8 +1232,7 @@ def absent(name, purge=False, force=False, local=False):
 
     force
         If the user is logged in, the absent state will fail. Set the force
-        option to True to remove the user even if they are logged in. Not
-        supported in FreeBSD and Solaris, Default is ``False``.
+        option to True to remove a logged-in user. Default is False.
 
     local (Only on systems with luserdel available):
         Ensure the user account is removed locally ignoring global account management

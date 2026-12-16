@@ -41,17 +41,11 @@ from salt._logging import (
     DFLT_LOG_FMT_MINION_ID,
 )
 
-try:
-    import psutil
-
-    HAS_PSUTIL = True
-except ImportError:
-    HAS_PSUTIL = False
+import psutil
 
 log = logging.getLogger(__name__)
 
 _DFLT_REFSPECS = ["+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"]
-_DFLT_DISABLED_GRAINS = ["fqdns"]
 DEFAULT_INTERVAL = 60
 DEFAULT_HASH_TYPE = "sha256"
 
@@ -78,19 +72,7 @@ def _gather_buffer_space():
 
     Result is in bytes.
     """
-    if HAS_PSUTIL:
-        # Oh good, we have psutil. This will be quick.
-        total_mem = psutil.virtual_memory().total
-    else:
-        # Avoid loading core grains unless absolutely required
-        import platform
-
-        import salt.grains.core
-
-        # We need to load up ``mem_total`` grain. Let's mimic required OS data.
-        os_data = {"kernel": platform.system()}
-        grains = salt.grains.core._memdata(os_data)
-        total_mem = grains["mem_total"]
+    total_mem = psutil.virtual_memory().total
     # Return the higher number between 5% of the system memory and 10MiB
     return max([total_mem * 0.05, 10 << 20])
 
@@ -128,18 +110,7 @@ VALID_OPTS = immutabletypes.freeze(
         # The fingerprint of the master key may be specified to increase security. Generate
         # a master fingerprint with `salt-key -F master`
         "master_finger": str,
-        # Deprecated in 2019.2.0. Use 'random_master' instead.
-        # Do not remove! Keep as an alias for usability.
-        "master_shuffle": bool,
-        # When in multi-master mode, temporarily remove a master from the list if a connection
-        # is interrupted and try another master in the list.
         "master_alive_interval": int,
-        # When in multi-master failover mode, fail back to the first master in the list if it's back
-        # online.
-        "master_failback": bool,
-        # When in multi-master mode, and master_failback is enabled ping the top master with this
-        # interval.
-        "master_failback_interval": int,
         # The name of the signing key-pair
         "master_sign_key_name": str,
         # Sign the master auth-replies with a cryptographic signature of the masters public key.
@@ -365,10 +336,6 @@ VALID_OPTS = immutabletypes.freeze(
         "test": bool,
         # Tell the loader to attempt to import *.pyx cython files if cython is available
         "cython_enable": bool,
-        # Whether or not to load grains for FQDNs (deprecated)
-        "enable_fqdns_grains": bool,
-        # Whether or not to load grains for the GPU (deprecated)
-        "enable_gpu_grains": bool,
         # Tell the loader to attempt to import *.zip archives
         "enable_zip_modules": bool,
         # Tell the client to show minions that have timed out
@@ -510,7 +477,6 @@ VALID_OPTS = immutabletypes.freeze(
         "mworker_queue_niceness": (type(None), int),
         "event_return_niceness": (type(None), int),
         "event_publisher_niceness": (type(None), int),
-        "reactor_niceness": (type(None), int),
         # The number of MWorker processes for a master to startup. This number needs to scale up as
         # the number of connected minions increases.
         "worker_threads": int,
@@ -678,15 +644,6 @@ VALID_OPTS = immutabletypes.freeze(
         "grain_trie_build_batch_size": int,
         # The number of seconds between AES key rotations on the master
         "publish_session": int,
-        # Defines a salt reactor. See https://docs.saltproject.io/en/latest/topics/reactor/
-        "reactor": (list, str),
-        # The TTL for the cache of the reactor configuration
-        "reactor_refresh_interval": int,
-        # The number of workers for the runner/wheel in the reactor
-        "reactor_worker_threads": int,
-        # The queue size for workers in the reactor
-        "reactor_worker_hwm": int,
-        # Defines engines. See https://docs.saltproject.io/en/latest/topics/engines/
         # Whether or not to store runner returns in the job cache
         "runner_returns": bool,
         "serial": str,
@@ -783,9 +740,6 @@ VALID_OPTS = immutabletypes.freeze(
         "master_tries": int,
         # Never give up when trying to authenticate to a master
         "auth_safemode": bool,
-        # Selects a random master when starting a minion up in multi-master mode or
-        # when starting a minion with salt-call. ``master`` must be a list.
-        "random_master": bool,
         # An upper bound for the amount of time for a minion to sleep before attempting to
         # reauth after a restart.
         "random_reauth_delay": int,
@@ -897,8 +851,6 @@ VALID_OPTS = immutabletypes.freeze(
         # array of functions to execute. This allows for calling the same
         # function multiple times in the same multi-function job.
         "multifunc_ordered": bool,
-        # Controls whether beacons are set up before a connection
-        # to the master is attempted.
         # Controls whether the scheduler is set up before a connection
         # to the master is attempted.
         "scheduler_before_connect": bool,
@@ -945,13 +897,6 @@ VALID_OPTS = immutabletypes.freeze(
         "minion_data_cache_events": bool,
         # Enable calling ssh minions from the salt master
         "enable_ssh_minions": bool,
-        # Thorium saltenv
-        "thoriumenv": (type(None), str),
-        # Thorium top file location
-        "thorium_top": str,
-        # Allow raw_shell option when using the ssh
-        # client via the Salt API
-        "netapi_allow_raw_shell": bool,
         # Enable clients in the Salt API
         "netapi_enable_clients": list,
         "disabled_requisites": (str, list),
@@ -1019,10 +964,7 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "source_publish_port": 0,
         "master_port": 4506,
         "master_finger": "",
-        "master_shuffle": False,
         "master_alive_interval": 0,
-        "master_failback": False,
-        "master_failback_interval": 0,
         "verify_master_pubkey_sign": False,
         "sign_pub_messages": False,
         "always_verify_signature": False,
@@ -1039,7 +981,7 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "grains_cache": False,
         "grains_cache_expiration": 300,
         "grains_deep_merge": False,
-        "disabled_grains": _DFLT_DISABLED_GRAINS,
+        "disabled_grains": [],
         "conf_file": os.path.join(salt.syspaths.CONFIG_DIR, "minion"),
         "sock_dir": os.path.join(salt.syspaths.SOCK_DIR, "minion"),
         "sock_pool_size": 1,
@@ -1076,15 +1018,11 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "sls_list": [],
         "start_event_grains": [],
         "top_file": "",
-        "thoriumenv": None,
-        "thorium_top": "top.sls",
-        "thorium_interval": 0.5,
-        "thorium_roots": {"base": [salt.syspaths.BASE_THORIUM_ROOTS_DIR]},
         "file_client": "remote",
         "local": False,
         "use_master_when_local": False,
         "file_roots": {
-            "base": [salt.syspaths.BASE_FILE_ROOTS_DIR, salt.syspaths.SPM_FORMULA_PATH]
+            "base": [salt.syspaths.BASE_FILE_ROOTS_DIR]
         },
         "file_recv": False,
         "file_recv_max_size": 100,
@@ -1094,7 +1032,7 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "fileserver_followsymlinks": True,
         "fileserver_ignoresymlinks": False,
         "pillar_roots": {
-            "base": [salt.syspaths.BASE_PILLAR_ROOTS_DIR, salt.syspaths.SPM_PILLAR_PATH]
+            "base": [salt.syspaths.BASE_PILLAR_ROOTS_DIR]
         },
         "on_demand_ext_pillar": ["libvirt", "virtkey"],
         "decrypt_pillar": [],
@@ -1211,9 +1149,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "winrepo_depth": 1,
         "pidfile": os.path.join(salt.syspaths.PIDFILE_DIR, "salt-minion.pid"),
         "range_server": "range:80",
-        "reactor_refresh_interval": 60,
-        "reactor_worker_threads": 10,
-        "reactor_worker_hwm": 10000,
         "tcp_keepalive": True,
         "tcp_keepalive_idle": 300,
         "tcp_keepalive_cnt": -1,
@@ -1231,7 +1166,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "master_tries": _MASTER_TRIES,
         "master_tops_first": False,
         "auth_safemode": False,
-        "random_master": False,
         "restart_on_error": False,
         "ping_interval": 0,
         "username": None,
@@ -1266,7 +1200,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "ssh_merge_pillar": True,
         "disabled_requisites": [],
         "global_state_conditions": None,
-        "reactor_niceness": None,
         "fips_mode": False,
         "use_os_truststore": False,
         "saltpip_use_pythonpath": False,
@@ -1311,11 +1244,11 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "key_cache": "",
         "cachedir": os.path.join(salt.syspaths.CACHE_DIR, "master"),
         "file_roots": {
-            "base": [salt.syspaths.BASE_FILE_ROOTS_DIR, salt.syspaths.SPM_FORMULA_PATH]
+            "base": [salt.syspaths.BASE_FILE_ROOTS_DIR]
         },
         "master_roots": {"base": [salt.syspaths.BASE_MASTER_ROOTS_DIR]},
         "pillar_roots": {
-            "base": [salt.syspaths.BASE_PILLAR_ROOTS_DIR, salt.syspaths.SPM_PILLAR_PATH]
+            "base": [salt.syspaths.BASE_PILLAR_ROOTS_DIR]
         },
         "on_demand_ext_pillar": ["libvirt", "virtkey"],
         "decrypt_pillar": [],
@@ -1323,10 +1256,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "decrypt_pillar_default": "gpg",
         "decrypt_pillar_renderers": ["gpg"],
         "gpg_decrypt_must_succeed": True,
-        "thoriumenv": None,
-        "thorium_top": "top.sls",
-        "thorium_interval": 0.5,
-        "thorium_roots": {"base": [salt.syspaths.BASE_THORIUM_ROOTS_DIR]},
         "saltenv": None,
         "lock_saltenv": False,
         "pillarenv": None,
@@ -1450,7 +1379,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "maintenance_niceness": None,
         "event_return_niceness": None,
         "event_publisher_niceness": None,
-        "reactor_niceness": None,
         "ipv6": None,
         "tcp_master_pub_port": 4512,
         "tcp_master_pull_port": 4513,
@@ -1471,10 +1399,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "pidfile": os.path.join(salt.syspaths.PIDFILE_DIR, "salt-master.pid"),
         "publish_session": 86400,
         "range_server": "range:80",
-        "reactor": [],
-        "reactor_refresh_interval": 60,
-        "reactor_worker_threads": 10,
-        "reactor_worker_hwm": 10000,
         "event_return": "",
         "event_return_queue": 0,
         "event_return_whitelist": [],
@@ -1587,7 +1511,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "auth_events_pend_autosign_grains": False,
         "minion_data_cache_events": True,
         "enable_ssh_minions": False,
-        "netapi_allow_raw_shell": False,
         "fips_mode": False,
         "use_os_truststore": False,
         "detect_remote_minions": False,
@@ -1635,19 +1558,12 @@ def _validate_local_roots(opts):
 
 
 def _normalize_roots(file_roots):
-    """
-    Normalize file or pillar roots.
-    """
-    for saltenv, dirs in file_roots.items():
-        normalized_saltenv = str(saltenv)
-        if normalized_saltenv != saltenv:
-            file_roots[normalized_saltenv] = file_roots.pop(saltenv)
-        if not isinstance(dirs, (list, tuple)):
-            file_roots[normalized_saltenv] = []
-        file_roots[normalized_saltenv] = _expand_glob_path(
-            file_roots[normalized_saltenv]
-        )
-    return file_roots
+    if not file_roots:
+        return {}
+    if set(file_roots) != {"base"}:
+        raise salt.exceptions.SaltConfigurationError("Only base roots are supported")
+    dirs = file_roots["base"]
+    return {"base": _expand_glob_path(dirs) if isinstance(dirs, (list, tuple)) else []}
 
 
 def _validate_pillar_roots(pillar_roots):
@@ -2505,6 +2421,15 @@ def _adjust_log_file_override(overrides, default_log_file):
             )
 
 
+def _reject_retired_services(opts):
+    for key in (
+        "beacons", "reactor", "engines", "thorium_roots", "multimaster",
+        "master_shuffle", "master_failback", "master_failback_interval", "random_master",
+    ):
+        if opts.get(key):
+            raise salt.exceptions.SaltConfigurationError(f"Unsupported service option {key}")
+
+
 def apply_minion_config(
     overrides=None, defaults=None, cache_minion_id=False, minion_id=None
 ):
@@ -2521,27 +2446,13 @@ def apply_minion_config(
     _adjust_log_file_override(overrides, defaults["log_file"])
     if overrides:
         opts.update(overrides)
+    _reject_retired_services(opts)
 
     if "grains" in opts and not isinstance(opts["grains"], dict):
         opts["grains"] = {}
 
-    if "environment" in opts:
-        if opts["saltenv"] is not None:
-            log.warning(
-                "The 'saltenv' and 'environment' minion config options "
-                "cannot both be used. Ignoring 'environment' in favor of "
-                "'saltenv'."
-            )
-            # Set environment to saltenv in case someone's custom module is
-            # refrencing __opts__['environment']
-            opts["environment"] = opts["saltenv"]
-        else:
-            log.warning(
-                "The 'environment' minion config option has been renamed "
-                "to 'saltenv'. Using %s as the 'saltenv' config value.",
-                opts["environment"],
-            )
-            opts["saltenv"] = opts["environment"]
+    if "environment" in opts and opts.get("saltenv") is None:
+        opts["saltenv"] = opts["environment"]
 
     _validate_local_roots(opts)
     if opts.get("master_type") not in ("str", "disable") or not isinstance(opts.get("master"), str):
@@ -2619,7 +2530,6 @@ def apply_minion_config(
 
     prepend_root_dir(opts, prepend_root_dirs)
 
-    # if there is no beacons option yet, add an empty beacons dict
 
     if overrides.get("ipc_write_buffer", "") == "dynamic":
         opts["ipc_write_buffer"] = _DFLT_IPC_WBUFFER
@@ -2648,47 +2558,8 @@ def apply_minion_config(
     if "__cachedir" not in opts:
         opts["__cachedir"] = opts["cachedir"]
 
-    # Update disabled_grains from deprecated, grain-specific options
-    _update_disabled_grains(opts)
 
     return opts
-
-
-def _update_disabled_grains(opts):
-    """
-    Update disabled grains based on (deprecated) grain-specific options.
-
-    This function provides backwards compatibility for grain-specific options
-    such as ``enable_fqdns_grains: False``
-    """
-    # Only ``enable_<grain>_grains`` toggles are deprecated. The optional
-    # ``enable_`` in the previous regex incorrectly matched any option whose
-    # name happens to end in ``_grains`` (e.g. ``auth_events_pend_autosign_grains``,
-    # whose master-side default of ``False`` would then fire the warning on
-    # every config load and break tests that assert ``not ret.stderr``).
-    grain_specific_option = re.compile(r"^enable_(?P<grain>\w+)_grains$")
-    if "disabled_grains" not in opts:
-        opts["disabled_grains"] = []
-
-    for opt_name, opt_val in opts.items():
-        m = re.match(grain_specific_option, opt_name)
-        if m:
-            grain = m["grain"].rstrip("_")
-            if opt_val is True and grain in opts["disabled_grains"]:
-                salt.utils.versions.warn_until(
-                    "Calcium",
-                    f"The '{opt_name}' option is deprecated. Use 'disabled_grains' instead.",
-                )
-                opts["disabled_grains"].remove(grain)
-            elif opt_val is False:
-                salt.utils.versions.warn_until(
-                    "Calcium",
-                    f"The '{opt_name}' option is deprecated. Use 'disabled_grains' instead.",
-                )
-                opts["disabled_grains"].append(grain)
-            else:
-                # regex hit a non-bool option such as start_event_grains
-                pass
 
 
 def master_config(
@@ -2769,16 +2640,9 @@ def apply_master_config(overrides=None, defaults=None):
     opts["__fs_update"] = True
 
     _adjust_log_file_override(overrides, defaults["log_file"])
-    # Soft-deprecation alias: the master-cluster Raft rewrite (introduced in
-    # 3008.0) accidentally read the peer-pool port from ``cluster_port``
-    # instead of the documented ``cluster_pool_port``. ``cluster_port`` was
-    # never registered in ``VALID_OPTS``/``DEFAULT_MASTER_OPTS``, so any
-    # operator who happened to set it silently overrode nothing. If an
-    # operator explicitly set ``cluster_port`` (and not
-    # ``cluster_pool_port``), honor their intent by aliasing it across, and
-    # warn that the alias will be removed in a future release. See #69877.
     if overrides:
         opts.update(overrides)
+    _reject_retired_services(opts)
     # `keep_acl_in_token` will be forced to True when using external authentication
     # for REST API (`rest` is present under `external_auth`). This is because the REST API
     # does not store the password, and can therefore not retroactively fetch the ACL, so
@@ -2953,8 +2817,6 @@ def apply_master_config(overrides=None, defaults=None):
 
     salt.features.setup_features(opts)
 
-    # Update disabled_grains from deprecated, individual configs
-    _update_disabled_grains(opts)
 
     return opts
 
@@ -3073,9 +2935,7 @@ def client_config(path, env_var="SALT_CLIENT_CONFIG", defaults=None, profile=Non
             "auth_tries": 7,
             "auth_events": False,
             "master_tries": 1,
-            "random_master": False,
             "master_type": "str",
-            "master_shuffle": False,
             "verify_master_pubkey_sign": False,
             "always_verify_signature": False,
             "master_sign_key_name": "master_sign",

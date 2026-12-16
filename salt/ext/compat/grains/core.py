@@ -9,113 +9,39 @@ module can be overwritten just by returning dict keys with the same value
 as those returned here
 """
 
-import concurrent.futures
-import datetime
-import hashlib
-import locale
 import logging
 import os
 import platform
 import re
-import socket
-import subprocess
 import sys
-import time
-import uuid
-from errno import EACCES, EPERM
 
 import salt.exceptions
 
 # Solve the Chicken and egg problem where grains need to run before any
 # of the modules are loaded and are generally available for any usage.
 import salt.modules.cmdmod
-import salt.modules.file as file
-import salt.modules.network
-import salt.modules.smbios
-import salt.utils.args
 import salt.utils.dns
 import salt.utils.files
-import salt.utils.locales
 import salt.utils.network
 import salt.utils.path
 import salt.utils.platform
 import salt.utils.stringutils
 from salt.utils.network import _clear_interfaces, _get_interfaces
-from salt.utils.platform import get_machine_identifier as _get_machine_identifier
-from salt.utils.platform import linux_distribution as _linux_distribution
-
-try:
-    # pylint: disable=no-name-in-module
-    from platform import freedesktop_os_release as _freedesktop_os_release
-
-except ImportError:  # Define freedesktop_os_release for Python < 3.10
-
-    def _parse_os_release(*os_release_files):
-        """
-        Parse os-release and return a parameter dictionary
-
-        This function will behave identical to
-        platform.freedesktop_os_release() from Python >= 3.10, if
-        called with ("/etc/os-release", "/usr/lib/os-release").
-
-        See http://www.freedesktop.org/software/systemd/man/os-release.html
-        for specification of the file format.
-        """
-        # These fields are mandatory fields with well-known defaults
-        # in practice all Linux distributions override NAME, ID, and PRETTY_NAME.
-        ret = {"NAME": "Linux", "ID": "linux", "PRETTY_NAME": "Linux"}
-
-        errno = None
-        for filename in os_release_files:
-            try:
-                with salt.utils.files.fopen(filename) as ifile:
-                    regex = re.compile("^([\\w]+)=(?:'|\")?(.*?)(?:'|\")?$")
-                    for line in ifile:
-                        match = regex.match(line.strip())
-                        if match:
-                            # Shell special characters ("$", quotes, backslash,
-                            # backtick) are escaped with backslashes
-                            ret[match.group(1)] = re.sub(
-                                r'\\([$"\'\\`])', r"\1", match.group(2)
-                            )
-                break
-            except OSError as error:
-                errno = error.errno
-        else:
-            raise OSError(
-                errno, "Unable to read files {}".format(", ".join(os_release_files))
-            )
-
-        return ret
-
-    def _freedesktop_os_release():
-        return _parse_os_release("/etc/os-release", "/usr/lib/os-release")
 
 
 def __init__(opts):
     _clear_interfaces()
 
 
-try:
-    import dateutil.tz  # pylint: disable=import-error
-
-    _DATEUTIL_TZ = True
-except ImportError:
-    _DATEUTIL_TZ = False
-
 log = logging.getLogger(__name__)
 
 HAS_WMI = False
 if salt.utils.platform.is_windows():
-    import salt.utils.win_osinfo
-
     # attempt to import the python wmi module
     # the Windows minion uses WMI for some of its grains
     try:
-        import win32api
         import wmi  # pylint: disable=import-error
 
-        import salt.utils.win_reg
         import salt.utils.winapi
 
         HAS_WMI = True
@@ -129,287 +55,26 @@ __FQDN__ = None
 
 __salt__ = {
     "cmd.run": salt.modules.cmdmod._run_quiet,
-    "cmd.retcode": salt.modules.cmdmod._retcode_quiet,
     "cmd.run_all": salt.modules.cmdmod._run_all_quiet,
-    "smbios.records": salt.modules.smbios.records,
-    "smbios.get": salt.modules.smbios.get,
-    "network.fqdns": salt.modules.network.fqdns,
 }
-
-HAS_UNAME = hasattr(os, "uname")
-
-
-# Possible value for h_errno defined in netdb.h
-HOST_NOT_FOUND = 1
-NO_DATA = 4
-
-
-def _parse_junos_showver(txt):
-    showver = {}
-    for l in txt.splitlines():
-        decoded_line = l.decode("utf-8")
-        if decoded_line.startswith("Model"):
-            showver["model"] = decoded_line.split(" ")[1]
-        if decoded_line.startswith("Junos"):
-            showver["osrelease"] = decoded_line.split(" ")[1]
-            showver["osmajorrelease"] = decoded_line.split(".")[0]
-            showver["osrelease_info"] = decoded_line.split(".")
-        if decoded_line.startswith("JUNOS OS Kernel"):
-            showver["kernelversion"] = decoded_line
-            relno = re.search(r"\[(.*)\]", decoded_line)
-            if relno:
-                showver["kernelrelease"] = relno.group(1)
-    return showver
-
-
-def _windows_cpudata():
-    """
-    Return some CPU information on Windows minions
-    """
-    # Provides:
-    #   num_cpus
-    #   cpu_model
-    grains = {}
-    if "NUMBER_OF_PROCESSORS" in os.environ:
-        # Cast to int so that the logic isn't broken when used as a
-        # conditional in templating. Also follows _linux_cpudata()
-        try:
-            grains["num_cpus"] = int(os.environ["NUMBER_OF_PROCESSORS"])
-        except ValueError:
-            grains["num_cpus"] = 1
-    grains["cpu_model"] = salt.utils.win_reg.read_value(
-        hive="HKEY_LOCAL_MACHINE",
-        key="HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
-        vname="ProcessorNameString",
-    ).get("vdata")
-    return grains
 
 
 def _linux_cpudata():
-    """
-    Return some CPU information for Linux minions
-    """
-    # Provides:
-    #   num_cpus
-    #   cpu_model
-    #   cpu_flags
-    grains = {}
-    cpuinfo = "/proc/cpuinfo"
-    # Parse over the cpuinfo file
-    if os.path.isfile(cpuinfo):
-        with salt.utils.files.fopen(cpuinfo, "r") as _fp:
-            grains["num_cpus"] = 0
-            for line in _fp:
-                comps = line.split(":")
-                if not len(comps) > 1:
-                    continue
-                key = comps[0].strip()
-                val = comps[1].strip()
-                if key == "processor":
-                    grains["num_cpus"] += 1
-                # head -2 /proc/cpuinfo
-                # vendor_id       : IBM/S390
-                # # processors    : 2
-                elif key == "# processors":
-                    grains["num_cpus"] = int(val)
-                elif key == "vendor_id":
-                    grains["cpu_model"] = val
-                elif key == "model name":
-                    grains["cpu_model"] = val
-                elif key == "flags":
-                    grains["cpu_flags"] = val.split()
-                elif key == "Features":
-                    grains["cpu_flags"] = val.split()
-                # ARM support - /proc/cpuinfo
-                #
-                # Processor       : ARMv6-compatible processor rev 7 (v6l)
-                # BogoMIPS        : 697.95
-                # Features        : swp half thumb fastmult vfp edsp java tls
-                # CPU implementer : 0x41
-                # CPU architecture: 7
-                # CPU variant     : 0x0
-                # CPU part        : 0xb76
-                # CPU revision    : 7
-                #
-                # Hardware        : BCM2708
-                # Revision        : 0002
-                # Serial          : 00000000
-                elif key == "Processor":
-                    grains["cpu_model"] = val.split("-")[0]
-                    grains["num_cpus"] = 1
-                # PPC64LE support - /proc/cpuinfo
-                #
-                # processor	: 0
-                # cpu		: POWER9 (architected), altivec supported
-                # clock		: 2750.000000MHz
-                # revision	: 2.2 (pvr 004e 0202)
-                elif key == "cpu":
-                    grains["cpu_model"] = val
-
-    if "num_cpus" not in grains:
-        grains["num_cpus"] = 0
-    if "cpu_model" not in grains:
-        grains["cpu_model"] = "Unknown"
-    if "cpu_flags" not in grains:
-        grains["cpu_flags"] = []
-    return grains
-
-
-def _linux_gpu_data():
-    """
-    num_gpus: int
-    gpus:
-      - vendor: nvidia|amd|ati|...
-        model: string
-    """
-    if __opts__.get("enable_lspci", True) is False:
-        return {}
-
-    if __opts__.get("enable_gpu_grains", True) is False:
-        return {}
-
-    lspci = salt.utils.path.which("lspci")
-    if not lspci:
-        log.debug(
-            "The `lspci` binary is not available on the system. GPU grains "
-            "will not be available."
-        )
-        return {}
-
-    # dominant gpu vendors to search for (MUST be lowercase for matching below)
-    known_vendors = [
-        "nvidia",
-        "amd",
-        "ati",
-        "intel",
-        "cirrus logic",
-        "vmware",
-        "matrox",
-        "aspeed",
-    ]
-    gpu_classes = (
-        "3d controller",
-        "display controller",
-        "processing accelerators",
-        "vga compatible controller",
-    )
-
-    devs = []
+    flags = []
+    count = 0
     try:
-        # Run lspci directly (not via cmd.run) with a short timeout so a
-        # hung lspci -- e.g. inside a container without a live PCI bus --
-        # cannot leak orphan child processes on every grains refresh.
-        # On timeout subprocess.run kills the child before re-raising.
-        proc = subprocess.run(
-            [lspci, "-vmm"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        lspci_out = proc.stdout
-
-        cur_dev = {}
-        error = False
-        # Add a blank element to the lspci_out.splitlines() list,
-        # otherwise the last device is not evaluated as a cur_dev and ignored.
-        lspci_list = lspci_out.splitlines()
-        lspci_list.append("")
-        for line in lspci_list:
-            # check for record-separating empty lines
-            if line == "":
-                if cur_dev.get("Class", "").lower() in gpu_classes:
-                    devs.append(cur_dev)
-                cur_dev = {}
-                continue
-            if re.match(r"^\w+:\s+.*", line):
-                key, val = line.split(":", 1)
-                cur_dev[key.strip()] = val.strip()
-            else:
-                error = True
-                log.debug("Unexpected lspci output: '%s'", line)
-
-        if error:
-            log.warning(
-                "Error loading grains, unexpected linux_gpu_data output, "
-                "check that you have a valid shell configured and "
-                "permissions to run lspci command"
-            )
-    except subprocess.TimeoutExpired:
-        log.warning(
-            "The `lspci` command timed out while collecting GPU grains. "
-            "GPU grains will not be available. Set `enable_gpu_grains: "
-            "False` in the minion config to skip this collection entirely."
-        )
-        return {}
+        with salt.utils.files.fopen("/proc/cpuinfo") as info:
+            for line in info:
+                key, _, value = line.partition(":")
+                if key.strip() == "# processors":
+                    count = int(value)
+                elif key.strip() == "processor":
+                    count += 1
+                elif key.strip() in ("flags", "Features"):
+                    flags = value.split()
     except OSError:
-        pass
-
-    gpus = []
-    for gpu in devs:
-        vendor_strings = re.split("[^A-Za-z0-9]", gpu["Vendor"].lower())
-        # default vendor to 'unknown', overwrite if we match a known one
-        vendor = "unknown"
-        for name in known_vendors:
-            # search for an 'expected' vendor name in the list of strings
-            if name in vendor_strings:
-                vendor = name
-                break
-        gpus.append({"vendor": vendor, "model": gpu["Device"]})
-
-    grains = {}
-    grains["num_gpus"] = len(gpus)
-    grains["gpus"] = gpus
-    return grains
-
-
-def _linux_memdata():
-    """
-    Return the memory information for Linux-like systems
-    """
-    grains = {"mem_total": 0, "swap_total": 0}
-
-    meminfo = "/proc/meminfo"
-    if os.path.isfile(meminfo):
-        with salt.utils.files.fopen(meminfo, "r") as ifile:
-            for line in ifile:
-                comps = line.rstrip("\n").split(":")
-                if not len(comps) > 1:
-                    continue
-                if comps[0].strip() == "MemTotal":
-                    # Use floor division to force output to be an integer
-                    grains["mem_total"] = int(comps[1].split()[0]) // 1024
-                if comps[0].strip() == "SwapTotal":
-                    # Use floor division to force output to be an integer
-                    grains["swap_total"] = int(comps[1].split()[0]) // 1024
-    return grains
-
-
-def _windows_memdata():
-    """
-    Return the memory information for Windows systems
-    """
-    grains = {"mem_total": 0}
-    # get the Total Physical memory as reported by msinfo32
-    tot_bytes = win32api.GlobalMemoryStatusEx()["TotalPhys"]
-    # return memory info in gigabytes
-    grains["mem_total"] = int(tot_bytes / (1024**2))
-    return grains
-
-
-def _memdata(osdata):
-    """
-    Gather information about the system memory
-    """
-    # Provides:
-    #   mem_total
-    #   swap_total, for supported systems.
-    grains = {"mem_total": 0}
-    if osdata["kernel"] == "Linux":
-        grains.update(_linux_memdata())
-    elif osdata["kernel"] == "Windows" and HAS_WMI:
-        grains.update(_windows_memdata())
-    return grains
+        log.debug("CPU information unavailable")
+    return {"num_cpus": count, "cpu_flags": flags}
 
 
 def _windows_virtual(osdata):
@@ -499,16 +164,10 @@ def _virtual(osdata):
 
     grains = {"virtual": osdata.get("virtual", "physical")}
 
-    # Skip the below loop on platforms which have none of the desired cmds
-    # This is a temporary measure until we can write proper virtual hardware
-    # detection.
-    skip_cmds = ("AIX",)
-
-    # list of commands to be executed to determine the 'virtual' grain
-    _cmds = ["systemd-detect-virt", "virt-what", "dmidecode"]
-    # test first for virt-what, which covers most of the desired functionality
-    # on most platforms
-    if not salt.utils.platform.is_windows() and osdata["kernel"] not in skip_cmds:
+    if osdata["kernel"] == "Darwin":
+        _cmds = ["system_profiler"]
+    else:
+        _cmds = ["systemd-detect-virt", "virt-what", "dmidecode"]
         if salt.utils.path.which("virt-what"):
             _cmds = ["virt-what"]
 
@@ -517,43 +176,11 @@ def _virtual(osdata):
         # /proc/bus/pci does not exists, lspci will fail
         if os.path.exists("/proc/bus/pci"):
             _cmds += ["lspci"]
-
-    # Add additional last resort commands
-    if osdata["kernel"] in skip_cmds:
-        _cmds = ()
-
-    # Quick backout for BrandZ (Solaris LX Branded zones)
-    # Don't waste time trying other commands to detect the virtual grain
-    if (
-        HAS_UNAME
-        and osdata["kernel"] == "Linux"
-        and "BrandZ virtual linux" in os.uname()
-    ):
-        grains["virtual"] = "zone"
-        return grains
-
     failed_commands = set()
     for command in _cmds:
         args = []
-        if osdata["kernel"] == "Darwin":
-            command = "system_profiler"
+        if command == "system_profiler":
             args = ["SPDisplaysDataType"]
-        elif osdata["kernel"] == "SunOS":
-            virtinfo = salt.utils.path.which("virtinfo")
-            if virtinfo:
-                try:
-                    ret = __salt__["cmd.run_all"](virtinfo)
-                except salt.exceptions.CommandExecutionError:
-                    failed_commands.add(virtinfo)
-                else:
-                    if ret["stdout"].endswith("not supported"):
-                        command = "prtdiag"
-                    else:
-                        command = "virtinfo"
-                        args.append("-c current list -H -o name")
-            else:
-                command = "prtdiag"
-
         cmd = salt.utils.path.which(command)
 
         if not cmd:
@@ -567,18 +194,11 @@ def _virtual(osdata):
             if ret["retcode"] > 0:
                 # systemd-detect-virt always returns > 0 on non-virtualized
                 # systems
-                # prtdiag only works in the global zone, skip if it fails
-                if (
-                    salt.utils.platform.is_windows()
-                    or "systemd-detect-virt" in cmd
-                    or "prtdiag" in cmd
-                ):
+                if command == "systemd-detect-virt":
                     continue
                 failed_commands.add(command)
                 continue
         except salt.exceptions.CommandExecutionError:
-            if salt.utils.platform.is_windows():
-                continue
             failed_commands.add(command)
             continue
 
@@ -730,44 +350,9 @@ def _virtual(osdata):
                 grains["virtual"] = "kvm"
             # Break out of the loop so the next log message is not issued
             break
-        elif command == "prtdiag":
-            model = output.lower().split("\n")[0]
-            if "vmware" in model:
-                grains["virtual"] = "VMware"
-            elif "virtualbox" in model:
-                grains["virtual"] = "VirtualBox"
-            elif "qemu" in model:
-                grains["virtual"] = "kvm"
-            elif "joyent smartdc hvm" in model:
-                grains["virtual"] = "kvm"
-            break
-        elif command == "virtinfo":
-            if output == "logical-domain":
-                grains["virtual"] = "LDOM"
-                roles = []
-                for role in ("control", "io", "root", "service"):
-                    subtype_cmd = "{} -c current get -H -o value {}-role".format(
-                        command, role
-                    )
-                    ret = __salt__["cmd.run"](f"{subtype_cmd}")
-                    if ret == "true":
-                        roles.append(role)
-                if roles:
-                    grains["virtual_subtype"] = roles
-            elif output == "non-global-zone":
-                grains["virtual"] = "zone"
-                grains["virtual_subtype"] = "non-global"
-            elif output == "kernel-zone":
-                grains["virtual"] = "zone"
-                grains["virtual_subtype"] = "kernel"
-            elif output == "vmware":
-                grains["virtual"] = "VMware"
-            break
 
-    choices = ("Linux", "HP-UX")
     isdir = os.path.isdir
-    sysctl = salt.utils.path.which("sysctl")
-    if osdata["kernel"] in choices:
+    if osdata["kernel"] == "Linux":
         if os.path.isdir("/proc"):
             try:
                 self_root = os.stat("/")
@@ -930,114 +515,14 @@ def _virtual(osdata):
     return grains
 
 
-def _virtual_hv(osdata):
-    """
-    Returns detailed hypervisor information from sysfs
-    Currently this seems to be used only by Xen
-    """
-    grains = {}
-
-    # Bail early if we're not running on Xen
-    try:
-        if "xen" not in osdata["virtual"]:
-            return grains
-    except KeyError:
-        return grains
-
-    # Try to get the exact hypervisor version from sysfs
-    try:
-        version = {}
-        for fn in ("major", "minor", "extra"):
-            with salt.utils.files.fopen(f"/sys/hypervisor/version/{fn}", "r") as fhr:
-                version[fn] = salt.utils.stringutils.to_unicode(fhr.read().strip())
-        grains["virtual_hv_version"] = "{}.{}{}".format(
-            version["major"], version["minor"], version["extra"]
-        )
-        grains["virtual_hv_version_info"] = [
-            version["major"],
-            version["minor"],
-            version["extra"],
-        ]
-    except (OSError, KeyError):
-        pass
-
-    # Try to read and decode the supported feature set of the hypervisor
-    # Based on https://github.com/brendangregg/Misc/blob/master/xen/xen-features.py
-    # Table data from include/xen/interface/features.h
-    xen_feature_table = {
-        0: "writable_page_tables",
-        1: "writable_descriptor_tables",
-        2: "auto_translated_physmap",
-        3: "supervisor_mode_kernel",
-        4: "pae_pgdir_above_4gb",
-        5: "mmu_pt_update_preserve_ad",
-        7: "gnttab_map_avail_bits",
-        8: "hvm_callback_vector",
-        9: "hvm_safe_pvclock",
-        10: "hvm_pirqs",
-        11: "dom0",
-        12: "grant_map_identity",
-        13: "memory_op_vnode_supported",
-        14: "ARM_SMCCC_supported",
-    }
-    try:
-        with salt.utils.files.fopen("/sys/hypervisor/properties/features", "r") as fhr:
-            features = salt.utils.stringutils.to_unicode(fhr.read().strip())
-        enabled_features = []
-        for bit, feat in xen_feature_table.items():
-            if int(features, 16) & (1 << bit):
-                enabled_features.append(feat)
-        grains["virtual_hv_features"] = features
-        grains["virtual_hv_features_list"] = enabled_features
-    except (OSError, KeyError):
-        pass
-
-    return grains
-
-
-def _ps(osdata):
-    """
-    Return the ps grain
-    """
-    grains = {}
-    bsd_choices = ("FreeBSD", "NetBSD", "OpenBSD", "MacOS")
-    if osdata["os"] in bsd_choices:
-        grains["ps"] = "ps auxwww"
-    elif osdata["os_family"] == "Solaris":
-        grains["ps"] = "/usr/ucb/ps auxwww"
-    elif osdata["os"] == "Windows":
-        grains["ps"] = "tasklist.exe"
-    elif osdata.get("virtual", "") == "openvzhn":
-        grains["ps"] = (
-            'ps -fH -p $(grep -l "^envID:[[:space:]]*0\\$" '
-            '/proc/[0-9]*/status | sed -e "s=/proc/\\([0-9]*\\)/.*=\\1=")  '
-            "| awk '{ $7=\"\"; print }'"
-        )
-    else:
-        grains["ps"] = "ps -efHww"
-    return grains
-
-
 def _clean_value(key, val):
     """
     Clean out well-known bogus values.
     If it isn't clean (for example has value 'None'), return None.
     Otherwise, return the original value.
 
-    NOTE: This logic also exists in the smbios module. This function is
-          for use when not using smbios to retrieve the value.
     """
     if val is None or not val or re.match("none", val, flags=re.IGNORECASE):
-        return None
-    elif "uuid" in key:
-        # Try each version (1-5) of RFC4122 to check if it's actually a UUID
-        for uuidver in range(1, 5):
-            try:
-                uuid.UUID(val, version=uuidver)
-                return val
-            except ValueError:
-                continue
-        log.trace("HW %s value %s is an invalid UUID", key, val.replace("\n", " "))
         return None
     elif re.search("serial|part|version", key):
         # 'To be filled by O.E.M.
@@ -1135,29 +620,6 @@ def _windows_os_release_grain(caption, product_type):
 
 
 def _windows_platform_data():
-    """
-    Use the platform module for as much as we can.
-    """
-    # Provides:
-    #    kernelrelease
-    #    kernelversion
-    #    osversion
-    #    osrelease
-    #    osservicepack
-    #    osmanufacturer
-    #    manufacturer
-    #    productname
-    #    biosversion
-    #    serialnumber
-    #    osfullname
-    #    timezone
-    #    uuid
-    #    windowsdomain
-    #    windowsdomaintype
-    #    motherboard.productname
-    #    motherboard.serialnumber
-    #    virtual
-
     if not HAS_WMI:
         return {}
 
@@ -1189,9 +651,6 @@ def _windows_platform_data():
                 {
                     "kernelrelease": _clean_value("kernelrelease", osinfo.Version),
                     "osfullname": _clean_value("osfullname", osinfo.Caption),
-                    "osmanufacturer": _clean_value(
-                        "osmanufacturer", osinfo.Manufacturer
-                    ),
                     "osrelease": _clean_value("osrelease", os_release),
                     "osversion": _clean_value("osversion", osinfo.Version),
                 }
@@ -1201,7 +660,6 @@ def _windows_platform_data():
                 {
                     "kernelrelease": None,
                     "osfullname": None,
-                    "osmanufacturer": None,
                     "osrelease": None,
                     "osversion": None,
                 }
@@ -1211,143 +669,10 @@ def _windows_platform_data():
         try:
             # http://msdn.microsoft.com/en-us/library/windows/desktop/aa394077(v=vs.85).aspx
             biosinfo = wmi_c.Win32_BIOS()[0]
-            grains.update(
-                {
-                    # bios name had a bunch of whitespace appended to it in my testing
-                    # 'PhoenixBIOS 4.0 Release 6.0     '
-                    "biosversion": _clean_value("biosversion", biosinfo.Name.strip()),
-                    "biosstring": _clean_value("string", biosinfo.Version),
-                    "serialnumber": _clean_value("serialnumber", biosinfo.SerialNumber),
-                }
-            )
+
+            grains["biosstring"] = _clean_value("string", biosinfo.Version)
         except IndexError:
-            grains.update(
-                {"biosstring": None, "biosversion": None, "serialnumber": None}
-            )
-            log.warning("BIOS info not available on this system")
-
-        try:
-            # http://msdn.microsoft.com/en-us/library/windows/desktop/aa394498(v=vs.85).aspx
-            timeinfo = wmi_c.Win32_TimeZone()[0]
-            grains.update(
-                {
-                    "timezone": _clean_value("timezone", timeinfo.Description),
-                }
-            )
-        except IndexError:
-            grains.update({"timezone": None})
-            log.warning("TimeZone info not available on this system")
-
-        try:
-            # https://docs.microsoft.com/en-us/windows/win32/cimwin32prov/win32-computersystemproduct
-            csproductinfo = wmi_c.Win32_ComputerSystemProduct()[0]
-            grains.update(
-                {
-                    "uuid": _clean_value("uuid", csproductinfo.UUID.lower()),
-                }
-            )
-        except IndexError:
-            grains.update({"uuid": None})
-            log.warning("Computer System Product info not available on this system")
-
-        # http://msdn.microsoft.com/en-us/library/windows/desktop/aa394072(v=vs.85).aspx
-        try:
-            motherboardinfo = wmi_c.Win32_BaseBoard()[0]
-            grains.update(
-                {
-                    "motherboard": {
-                        "productname": _clean_value(
-                            "motherboard.productname", motherboardinfo.Product
-                        ),
-                        "serialnumber": _clean_value(
-                            "motherboard.serialnumber", motherboardinfo.SerialNumber
-                        ),
-                    },
-                }
-            )
-        except IndexError:
-            grains.update(
-                {
-                    "motherboard": {"productname": None, "serialnumber": None},
-                }
-            )
-            log.debug("Motherboard info not available on this system")
-
-        grains.update(
-            {
-                "kernelversion": _clean_value("kernelversion", platform.version()),
-            }
-        )
-        net_info = salt.utils.win_osinfo.get_join_info()
-        grains.update(
-            {
-                "windowsdomain": _clean_value("windowsdomain", net_info["Domain"]),
-                "windowsdomaintype": _clean_value(
-                    "windowsdomaintype", net_info["DomainType"]
-                ),
-            }
-        )
-
-        info = salt.utils.win_osinfo.get_os_version_info()
-        if info["ServicePackMajor"] > 0:
-            service_pack = "".join(["SP", str(info["ServicePackMajor"])])
-            grains.update(
-                {
-                    "osservicepack": _clean_value("osservicepack", service_pack),
-                }
-            )
-        else:
-            grains.update({"osservicepack": None})
-
-    return grains
-
-
-def _linux_devicetree_platform_data():
-    """
-    Additional data for Linux Devicetree subsystem - https://www.kernel.org/doc/html/latest/devicetree/usage-model.html
-    Returns: A dictionary containing values for the following:
-        - manufacturer
-        - produtname
-        - serialnumber
-    """
-
-    def _read_dt_string(path):
-        try:
-            # /proc/device-tree should be used instead of /sys/firmware/devicetree/base
-            # see https://github.com/torvalds/linux/blob/v5.13/Documentation/ABI/testing/sysfs-firmware-ofw#L14
-            loc = f"/proc/device-tree/{path}"
-            if os.path.isfile(loc):
-                with salt.utils.files.fopen(loc, mode="r") as f:
-                    return f.read().rstrip("\x00")  # all strings are null-terminated
-        except Exception:  # pylint: disable=broad-except
-            return None
-
-        return None
-
-    grains = {}
-
-    model = _read_dt_string("model")
-    if model:
-        # Devicetree spec v0.3, section 2.3.2
-        tmp = model.split(",", 1)
-        if len(tmp) == 2:
-            # format "manufacturer,model"
-            grains["manufacturer"] = tmp[0]
-            grains["productname"] = tmp[1]
-        else:
-            grains["productname"] = tmp[0]
-
-    # not in specs, but observed on "Linux on Power" systems
-    systemid = _read_dt_string("system-id")
-    if systemid:
-        grains["serialnumber"] = systemid
-
-    # not in spec, but populated for ARM Linux - https://github.com/torvalds/linux/blob/master/arch/arm/kernel/setup.c#L961
-    # as this is "more correct" naming, this should have priority over system-id
-    serial = _read_dt_string("serial-number")
-    if serial:
-        grains["serialnumber"] = serial
-
+            log.debug("BIOS information unavailable")
     return grains
 
 
@@ -1358,223 +683,10 @@ def id_():
     return {"id": __opts__.get("id", "")}
 
 
-# Pattern for os-release PRETTY_NAME containing "name version (codename)"
-_PRETTY_NAME_RE = re.compile(r"[^\d]+ (?P<version>\d[\d.+\-a-z]*) \((?P<codename>.+)\)")
-# Pattern for os-release VERSION containing "version (codename)"
-_VERSION_RE = re.compile(r"\d[\d.+\-a-z]* \((?P<codename>.+)\)")
-
-_REPLACE_LINUX_RE = re.compile(r"\W(?:gnu/)?linux", re.IGNORECASE)
-
-# This maps (at most) the first ten characters (no spaces, lowercased) of
-# 'osfullname' to the 'os' grain that Salt traditionally uses, and is used by
-# the os_data() function to create the "os" grain.
-#
-# If your system is not detecting the "os" grain properly, it likely needs an
-# entry in this dictionary.
-_OS_NAME_MAP = {
-    "redhatente": "RedHat",
-    "gentoobase": "Gentoo",
-    "archarm": "Arch ARM",
-    "arch": "Arch",
-    "debian": "Debian",
-    "Junos": "Junos",
-    "raspbian": "Raspbian",
-    "fedoraremi": "Fedora",
-    "chapeau": "Chapeau",
-    "korora": "Korora",
-    "amazonami": "Amazon",
-    "alt": "ALT",
-    "enterprise": "OEL",
-    "oracleserv": "OEL",
-    "cloudserve": "CloudLinux",
-    "cloudlinux": "CloudLinux",
-    "virtuozzo": "Virtuozzo",
-    "almalinux": "AlmaLinux",
-    "almalinuxk": "AlmaLinux",
-    "pidora": "Fedora",
-    "scientific": "ScientificLinux",
-    "synology": "Synology",
-    "nilrt": "NILinuxRT",
-    "poky": "Poky",
-    "manjaro": "Manjaro",
-    "manjarolin": "Manjaro",
-    "univention": "Univention",
-    "antergos": "Antergos",
-    "sles": "SUSE",
-    "void": "Void",
-    "slesexpand": "RES",
-    "linuxmint": "Mint",
-    "neon": "KDE neon",
-    "pop": "Pop",
-    "rocky": "Rocky",
-    "alibabaclo": "Alinux",
-    "mendel": "Mendel",
-    "photon": "VMware Photon OS",
-}
-
-# This dictionary maps the pair of os-release ID and NAME to the 'os' grain
-# that Salt traditionally uses, and is used by the os_data() function to
-# create the "os" grain.
-#
-# Add entries to this dictionary to retain historic values of the "os" grain.
-_ID_AND_NAME_TO_OS_NAME_MAP = {
-    ("astra", "Astra Linux (Orel)"): "AstraLinuxCE",
-    ("astra", "Astra Linux (Smolensk)"): "AstraLinuxSE",
-    ("pop", "Pop!_OS"): "Pop",
-}
-
-
-def _derive_os_grain(osfullname, os_id=None):
-    """
-    Derive the 'os' grain from the 'osfullname' grain
-
-    For deriving the 'os' grain from the os-release data,
-    pass NAME as 'osfullname' and ID as 'os_id'.
-
-    The 'os' grain that Salt traditionally uses is a shortened
-    version of the 'osfullname' grain.
-    """
-    if (os_id, osfullname) in _ID_AND_NAME_TO_OS_NAME_MAP:
-        return _ID_AND_NAME_TO_OS_NAME_MAP[(os_id, osfullname)]
-
-    distroname = _REPLACE_LINUX_RE.sub("", osfullname).strip()
-    # return the first ten characters with no spaces, lowercased
-    shortname = distroname.replace(" ", "").lower()[:10]
-    # this maps the long names from the /etc/DISTRO-release files to the
-    # traditional short names that Salt has used.
-    return _OS_NAME_MAP.get(shortname, distroname)
-
-
-# Map the 'os' grain to the 'os_family' grain
-# These should always be capitalized entries as the lookup comes
-# post-_OS_NAME_MAP. If your system is having trouble with detection, please
-# make sure that the 'os' grain is capitalized and working correctly first.
-_OS_FAMILY_MAP = {
-    "Ubuntu": "Debian",
-    "Fedora": "RedHat",
-    "Chapeau": "RedHat",
-    "Korora": "RedHat",
-    "FedBerry": "RedHat",
-    "CentOS": "RedHat",
-    "CentOS Stream": "RedHat",
-    "GoOSe": "RedHat",
-    "Scientific": "RedHat",
-    "Amazon": "RedHat",
-    "CloudLinux": "RedHat",
-    "Virtuozzo": "RedHat",
-    "AlmaLinux": "RedHat",
-    "AlmaLinux Kitten": "RedHat",
-    "OVS": "RedHat",
-    "OEL": "RedHat",
-    "XCP": "RedHat",
-    "XCP-ng": "RedHat",
-    "XenServer": "RedHat",
-    "RES": "RedHat",
-    "Sangoma": "RedHat",
-    "VMware Photon OS": "RedHat",
-    "Mandrake": "Mandriva",
-    "Mint": "Debian",
-    "VMwareESX": "VMware",
-    "Bluewhite64": "Bluewhite",
-    "Slamd64": "Slackware",
-    "SLES": "Suse",
-    "SUSE Enterprise Server": "Suse",
-    "SUSE  Enterprise Server": "Suse",
-    "SLED": "Suse",
-    "openSUSE": "Suse",
-    "SUSE": "Suse",
-    "openSUSE Leap": "Suse",
-    "openSUSE Tumbleweed": "Suse",
-    "SLES_SAP": "Suse",
-    "alfaLinux": "Suse",
-    "alfaLinux Rise": "Suse",
-    "AlterOS": "RedHat",
-    "RED OS": "RedHat",
-    "Arch ARM": "Arch",
-    "Manjaro": "Arch",
-    "Manjaro ARM": "Arch",
-    "Antergos": "Arch",
-    "EndeavourOS": "Arch",
-    "ALT": "RedHat",
-    "Trisquel": "Debian",
-    "GCEL": "Debian",
-    "Linaro": "Debian",
-    "elementary OS": "Debian",
-    "elementary": "Debian",
-    "Univention": "Debian",
-    "ScientificLinux": "RedHat",
-    "Raspbian": "Debian",
-    "Devuan": "Debian",
-    "antiX": "Debian",
-    "Kali": "Debian",
-    "Parrot OS": "Debian",
-    "neon": "Debian",
-    "Cumulus": "Debian",
-    "Deepin": "Debian",
-    "NILinuxRT": "NILinuxRT",
-    "KDE neon": "Debian",
-    "Void": "Void",
-    "IDMS": "Debian",
-    "Funtoo": "Gentoo",
-    "TurnKey": "Debian",
-    "Pop": "Debian",
-    "Rocky": "RedHat",
-    "AstraLinuxCE": "Debian",
-    "AstraLinuxSE": "Debian",
-    "Alinux": "RedHat",
-    "Mendel": "Debian",
-    "OSMC": "Debian",
-    "openEuler": "RedHat",
-}
-
-
-# Map the 'family_id' (from os-release) to the 'os_family' grain. If your
-# system is having trouble with detection, please make sure that the
-# 'family_id' is determined correctly first (in case multiple ID_LIKE entries
-# are specified).
-_OS_FAMILY_ID_MAP = {
-    # Red Hat Enterprise Linux (RHEL) is based on Fedora
-    # and Fedora is the successor of Red Hat Linux (RHL).
-    "fedora": "RedHat"
-}
-
-
-def _prettify_os_family(family_id):
-    if family_id in _OS_FAMILY_ID_MAP:
-        return _OS_FAMILY_ID_MAP[family_id]
-    # Fall back to use the os_id with an capital starting letter.
-    return family_id.capitalize()
-
-
-# Matches any possible format:
-#     DISTRIB_ID="Ubuntu"
-#     DISTRIB_ID='Mageia'
-#     DISTRIB_ID=Fedora
-#     DISTRIB_RELEASE='10.10'
-#     DISTRIB_CODENAME='squeeze'
-#     DISTRIB_DESCRIPTION='Ubuntu 10.10'
 _LSB_REGEX = re.compile(
-    "^(DISTRIB_(?:ID|RELEASE|CODENAME|DESCRIPTION))=(?:'|\")?"
+    "^(DISTRIB_(?:RELEASE|CODENAME|DESCRIPTION))=(?:'|\")?"
     "([\\w\\s\\.\\-_]+)(?:'|\")?"
 )
-
-
-def _linux_bin_exists(binary):
-    """
-    Does a binary exist in linux (depends on which, type, or whereis)
-    """
-    for search_cmd in ("which", "type -ap"):
-        try:
-            return __salt__["cmd.retcode"](f"{search_cmd} {binary}") == 0
-        except salt.exceptions.CommandExecutionError:
-            pass
-
-    try:
-        return (
-            len(__salt__["cmd.run_all"](f"whereis -b {binary}")["stdout"].split()) > 1
-        )
-    except salt.exceptions.CommandExecutionError:
-        return False
 
 
 def _parse_lsb_release():
@@ -1588,50 +700,10 @@ def _parse_lsb_release():
                 except AttributeError:
                     pass
                 else:
-                    # Adds lsb_distrib_{id,release,codename,description}
+                    # Adds lsb_distrib_{release,codename,description}
                     ret[f"lsb_{key.lower()}"] = value.rstrip()
     except OSError as exc:
         log.trace("Failed to parse /etc/lsb-release: %s", exc)
-    return ret
-
-
-def _parse_cpe_name(cpe):
-    """
-    Parse CPE_NAME data from the os-release
-
-    Info: https://csrc.nist.gov/projects/security-content-automation-protocol/scap-specifications/cpe
-
-    Note: cpe:2.3:part:vendor:product:version:update:edition:lang:sw_edition:target_sw:target_hw:other
-          however some OS's do not have the full 13 elements, for example:
-                CPE_NAME="cpe:2.3:o:amazon:amazon_linux:2"
-
-    :param cpe:
-    :return:
-    """
-    part = {
-        "o": "operating system",
-        "h": "hardware",
-        "a": "application",
-    }
-    ret = {}
-    cpe = (cpe or "").split(":")
-    if len(cpe) > 4 and cpe[0] == "cpe":
-        if cpe[1].startswith("/"):  # WFN to URI
-            ret["vendor"], ret["product"], ret["version"] = cpe[2:5]
-            ret["phase"] = cpe[5] if len(cpe) > 5 else None
-            ret["part"] = part.get(cpe[1][1:])
-        elif len(cpe) == 6 and cpe[1] == "2.3":  # WFN to a string
-            ret["vendor"], ret["product"], ret["version"] = (
-                x if x != "*" else None for x in cpe[3:6]
-            )
-            ret["phase"] = None
-            ret["part"] = part.get(cpe[2])
-        elif len(cpe) > 7 and len(cpe) <= 13 and cpe[1] == "2.3":  # WFN to a string
-            ret["vendor"], ret["product"], ret["version"], ret["phase"] = (
-                x if x != "*" else None for x in cpe[3:7]
-            )
-            ret["part"] = part.get(cpe[2])
-
     return ret
 
 
@@ -1702,436 +774,6 @@ def _linux_init_system():
     return init_system
 
 
-def _linux_lsb_distrib_data():
-    """
-    Determine lsb_distrib_* grains if LSB data is available.
-
-    Returns a (lsb_grain, has_error) pair. The lsb_grain
-    dictionary is expected to have following keys on success:
-     * lsb_distrib_codename
-     * lsb_distrib_description
-     * lsb_distrib_id
-     * lsb_distrib_release
-    """
-    grains = {}
-    has_error = False
-    # Add lsb grains on any distro with lsb-release. Note that this import
-    # can fail on systems with lsb-release installed if the system package
-    # does not install the python package for the python interpreter used by
-    # Salt (i.e. python2 or python3)
-    try:
-        log.trace("Getting lsb_release distro information")
-        import lsb_release  # pylint: disable=import-error
-
-        release = lsb_release.get_distro_information()
-        for key, value in release.items():
-            key = key.lower()
-            lsb_param = "lsb_{}{}".format(
-                "" if key.startswith("distrib_") else "distrib_", key
-            )
-            grains[lsb_param] = value
-    # Catch a NameError to workaround possible breakage in lsb_release
-    # See https://github.com/saltstack/salt/issues/37867
-    except (ImportError, NameError):
-        has_error = True
-        # if the python library isn't available, try to parse
-        # /etc/lsb-release using regex
-        log.trace("lsb_release python bindings not available")
-        grains.update(_parse_lsb_release())
-    return grains, has_error
-
-
-def _family_id(os_id, id_like):
-    """
-    Return the family ID which is the oldest distribution ancestor.
-    """
-    if not id_like:
-        # If ID_LIKE is not specified, the distribution has no derivative.
-        return os_id
-
-    ids_like = [os_id] + id_like.split()
-
-    # Linux Mint 20.3 does not declare to be a derivative of Debian.
-    if "debian" in ids_like or "ubuntu" in ids_like:
-        return "debian"
-
-    # The IDs are ordered from closest to farthest.
-    return ids_like[-1]
-
-
-def _os_release_quirks_for_oscodename(os_release):
-    """
-    Apply quirks for 'oscodename' grain for faulty os-release files
-
-    Some distributions do not (fully) follow the os-release
-    specification. This function bundles all required quirks
-    for the 'oscodename' grain. To be on the safe side, only
-    apply the quirks for allow-listed distributions. Better
-    not set the codename instead of setting it wrong.
-    """
-    if os_release["ID"] in ("astra",):
-        # Astra Linux has no version codename, but Salt used
-        # to report the variant ID as oscodename.
-        return os_release.get("VARIANT_ID")
-    if os_release["ID"] in ("almalinux", "rocky"):
-        # VERSION_CODENAME is not set, but the codename is
-        # mentioned in PRETTY_NAME and VERSION.
-        match = _VERSION_RE.match(os_release.get("VERSION", ""))
-        if match:
-            return match.group("codename")
-    return None
-
-
-def _os_release_quirks_for_osrelease(os_release):
-    """
-    Apply quirks for 'osrelease' grain for faulty os-release files
-
-    Some distributions do not (fully) follow the os-release
-    specification. This function bundles all required quirks
-    for the 'osrelease' grain. To be on the safe side, only
-    apply the quirks for allow-listed distributions. Better
-    not set the release instead of setting it wrong.
-    """
-    if os_release["ID"] in ("mendel",):
-        # Mendel sets VERSION_CODENAME but not VERSION_ID.
-        # Only PRETTY_NAME mentions the version number.
-        # for example: Mendel GNU/Linux 5 (Eagle)
-        test_strg = os_release["PRETTY_NAME"].split()
-        if len(test_strg) >= 3:
-            return test_strg[2]
-
-    return None
-
-
-def _os_release_to_grains(os_release):
-    """
-    Transform the given os-release data to grains.
-
-    The os-release file is a freedesktop.org standard:
-    https://www.freedesktop.org/software/systemd/man/os-release.html
-
-    The keys NAME, ID, and PRETTY_NAME are expected to exist. All
-    other keys are optional.
-    """
-    family_id = _family_id(os_release["ID"], os_release.get("ID_LIKE"))
-    grains = {
-        "os": _derive_os_grain(os_release["NAME"], os_release["ID"]),
-        "os_family": _prettify_os_family(family_id),
-        "oscodename": os_release.get("VERSION_CODENAME")
-        or _os_release_quirks_for_oscodename(os_release),
-        "osfullname": os_release["NAME"].strip(),
-        "osrelease": os_release.get("VERSION_ID")
-        or _os_release_quirks_for_osrelease(os_release),
-    }
-
-    cpe = os_release.get("CPE_NAME") or _derive_cpe_grain(
-        grains.get("os"), grains.get("osrelease")
-    )
-    if cpe:
-        grains["cpe"] = cpe
-
-    # oscodename and osrelease could be empty or None. Remove those.
-    return {key: value for key, value in grains.items() if key}
-
-
-def _derive_cpe_grain(os, osrelease):
-    """
-    Derive the 'cpe' grain from the 'os' and 'osrelease' grains.
-
-    Normally, the 'cpe' grain can be extracted from the os_release file, but not all
-    distributions include it. In that case, we attempt to derive the CPE based on other
-    grains. Returns ``None`` if a CPE cannot be derived.
-
-    .. versionadded:: 3009.0
-    """
-    if not osrelease:
-        return None
-    if os == "Debian":
-        return "cpe:/o:debian:debian_linux:" + osrelease
-    elif os == "Ubuntu":
-        return "cpe:/o:canonical:ubuntu_linux:" + osrelease
-    return None
-
-
-def _linux_distribution_data():
-    """
-    Determine distribution information like OS name and version.
-
-    Return a grain dictionary with following keys:
-     * os
-     * os_family
-     * oscodename
-     * osfullname
-     * osrelease
-
-    This function might also return lsb_distrib_* grains
-    from _linux_lsb_distrib_data().
-
-    Most Linux distributions should ship a os-release file
-    and this file should be the sole source for deriving the
-    OS grains. To not cause regressions, only switch the
-    distribution that has been tested.
-    """
-    grains, lsb_has_error = _linux_lsb_distrib_data()
-
-    log.trace("Getting OS name, release, and codename from freedesktop_os_release")
-    try:
-        # If using platform.freedesktop_os_release we must invalidate
-        # the internal platform os_release cache to allow grains to be
-        # actually recalculated during grains_refresh
-        if hasattr(platform, "_os_release_cache"):
-            platform._os_release_cache = None
-        os_release = _freedesktop_os_release()
-        grains.update(_os_release_to_grains(os_release))
-
-        # To prevent regressions, only let distributions solely
-        # use os-release after testing.
-        if os_release["ID"] in (
-            "almalinux",
-            "astra",
-            "debian",
-            "linuxmint",
-            "mendel",
-            "pop",
-            "rocky",
-            "ubuntu",
-        ):
-            if lsb_has_error is False:
-                # Solely use os-release data. See description of the function.
-                return grains
-
-    except OSError:
-        os_release = {}
-
-    # Warning: The remaining code is legacy code. Please solely rely
-    # on os-release data. See description of the function.
-    if "osrelease" in grains:
-        # Let the legacy code define osrelease to avoid discrepancies.
-        del grains["osrelease"]
-    return _legacy_linux_distribution_data(grains, os_release, lsb_has_error)
-
-
-def _legacy_linux_distribution_data(grains, os_release, lsb_has_error):
-    """
-    Legacy heuristics to determine distribution information.
-
-    Most Linux distributions should ship a os-release file
-    and this file should be the sole source for deriving the
-    OS grains. See _linux_distribution_data.
-    """
-    if lsb_has_error:
-        if grains.get("lsb_distrib_description", "").lower().startswith("antergos"):
-            # Antergos incorrectly configures their /etc/lsb-release,
-            # setting the DISTRIB_ID to "Arch". This causes the "os" grain
-            # to be incorrectly set to "Arch".
-            grains["osfullname"] = "Antergos Linux"
-        elif "lsb_distrib_id" not in grains:
-            log.trace("Failed to get lsb_distrib_id, trying to parse os-release")
-            if os_release:
-                if "NAME" in os_release:
-                    grains["lsb_distrib_id"] = os_release["NAME"].strip()
-                if "VERSION_ID" in os_release:
-                    grains["lsb_distrib_release"] = os_release["VERSION_ID"]
-                if "VERSION_CODENAME" in os_release:
-                    grains["lsb_distrib_codename"] = os_release["VERSION_CODENAME"]
-                elif "PRETTY_NAME" in os_release:
-                    grains["lsb_distrib_codename"] = os_release["PRETTY_NAME"]
-                if "CPE_NAME" in os_release:
-                    cpe = _parse_cpe_name(os_release["CPE_NAME"])
-                    if not cpe:
-                        log.error("Broken CPE_NAME format in /etc/os-release!")
-                    elif cpe.get("vendor", "").lower() in ["suse", "opensuse"]:
-                        grains["os"] = "SUSE"
-                        # openSUSE `osfullname` grain normalization
-                        if os_release.get("NAME") == "openSUSE Leap":
-                            grains["osfullname"] = "Leap"
-                        elif os_release.get("VERSION") == "Tumbleweed":
-                            grains["osfullname"] = os_release["VERSION"]
-                        # Override VERSION_ID, if CPE_NAME around
-                        if (
-                            cpe.get("version") and cpe.get("vendor") == "opensuse"
-                        ):  # Keep VERSION_ID for SLES
-                            grains["lsb_distrib_release"] = cpe["version"]
-                if "ID" in os_release and os_release["ID"].strip() == "mendel":
-                    test_strg = os_release["PRETTY_NAME"].split()
-                    if len(test_strg) >= 3:
-                        grains["lsb_distrib_release"] = test_strg[2]
-
-            elif os.path.isfile("/etc/SuSE-release"):
-                log.trace("Parsing distrib info from /etc/SuSE-release")
-                grains["lsb_distrib_id"] = "SUSE"
-                version = ""
-                patch = ""
-                with salt.utils.files.fopen("/etc/SuSE-release") as fhr:
-                    for line in fhr:
-                        if "enterprise" in line.lower():
-                            grains["lsb_distrib_id"] = "SLES"
-                            grains["lsb_distrib_codename"] = re.sub(
-                                r"\(.+\)", "", line
-                            ).strip()
-                        elif "version" in line.lower():
-                            version = re.sub(r"[^0-9]", "", line)
-                        elif "patchlevel" in line.lower():
-                            patch = re.sub(r"[^0-9]", "", line)
-                grains["lsb_distrib_release"] = version
-                if patch:
-                    grains["lsb_distrib_release"] += "." + patch
-                    patchstr = "SP" + patch
-                    if (
-                        grains["lsb_distrib_codename"]
-                        and patchstr not in grains["lsb_distrib_codename"]
-                    ):
-                        grains["lsb_distrib_codename"] += " " + patchstr
-                if not grains.get("lsb_distrib_codename"):
-                    grains["lsb_distrib_codename"] = "n.a"
-            elif os.path.isfile("/etc/altlinux-release"):
-                log.trace("Parsing distrib info from /etc/altlinux-release")
-                # ALT Linux
-                grains["lsb_distrib_id"] = "altlinux"
-                with salt.utils.files.fopen("/etc/altlinux-release") as ifile:
-                    # This file is symlinked to from:
-                    #     /etc/fedora-release
-                    #     /etc/redhat-release
-                    #     /etc/system-release
-                    for line in ifile:
-                        # ALT Linux Sisyphus (unstable)
-                        comps = line.split()
-                        if comps[0] == "ALT":
-                            grains["lsb_distrib_release"] = comps[2]
-                            grains["lsb_distrib_codename"] = (
-                                comps[3].replace("(", "").replace(")", "")
-                            )
-            elif os.path.isfile("/etc/centos-release"):
-                log.trace("Parsing distrib info from /etc/centos-release")
-                # CentOS Linux
-                grains["lsb_distrib_id"] = "CentOS"
-                with salt.utils.files.fopen("/etc/centos-release") as ifile:
-                    for line in ifile:
-                        # Need to pull out the version and codename
-                        # in the case of custom content in /etc/centos-release
-                        find_release = re.compile(r"\d+\.\d+")
-                        find_codename = re.compile(r"(?<=\()(.*?)(?=\))")
-                        release = find_release.search(line)
-                        codename = find_codename.search(line)
-                        if release is not None:
-                            grains["lsb_distrib_release"] = release.group()
-                        if codename is not None:
-                            grains["lsb_distrib_codename"] = codename.group()
-            elif os.path.isfile("/etc.defaults/VERSION") and os.path.isfile(
-                "/etc.defaults/synoinfo.conf"
-            ):
-                grains["osfullname"] = "Synology"
-                log.trace("Parsing Synology distrib info from /etc/.defaults/VERSION")
-                with salt.utils.files.fopen("/etc.defaults/VERSION", "r") as fp_:
-                    synoinfo = {}
-                    for line in fp_:
-                        try:
-                            key, val = line.rstrip("\n").split("=")
-                        except ValueError:
-                            continue
-                        if key in ("majorversion", "minorversion", "buildnumber"):
-                            synoinfo[key] = val.strip('"')
-                    if len(synoinfo) != 3:
-                        log.warning(
-                            "Unable to determine Synology version info. "
-                            "Please report this, as it is likely a bug."
-                        )
-                    else:
-                        grains["osrelease"] = (
-                            "{majorversion}.{minorversion}-{buildnumber}".format(
-                                **synoinfo
-                            )
-                        )
-
-    log.trace(
-        "Getting OS name, release, and codename from distro id, version, codename"
-    )
-    (osname, osrelease, oscodename) = (
-        x.strip('"').strip("'") for x in _linux_distribution()
-    )
-    # Try to assign these three names based on the lsb info, they tend to
-    # be more accurate than what python gets from /etc/DISTRO-release.
-    # It's worth noting that Ubuntu has patched their Python distribution
-    # so that linux_distribution() does the /etc/lsb-release parsing, but
-    # we do it anyway here for the sake for full portability.
-    if "osfullname" not in grains:
-        # If NI Linux RT distribution, set the grains['osfullname'] to 'nilrt'
-        if grains.get("lsb_distrib_id", "").lower().startswith("nilrt"):
-            grains["osfullname"] = "nilrt"
-        else:
-            grains["osfullname"] = grains.get("lsb_distrib_id", osname).strip()
-    if "osrelease" not in grains:
-        # NOTE: This is a workaround for CentOS 7 os-release bug
-        # https://bugs.centos.org/view.php?id=8359
-        # /etc/os-release contains no minor distro release number so we fall back to parse
-        # /etc/centos-release file instead.
-        # Commit introducing this comment should be reverted after the upstream bug is released.
-        # This also affects Centos 8
-        if any(
-            os in grains.get("lsb_distrib_codename", "")
-            for os in ["CentOS Linux 7", "CentOS Linux 8"]
-        ):
-            grains.pop("lsb_distrib_release", None)
-        grains["osrelease"] = grains.get("lsb_distrib_release", osrelease).strip()
-
-    # allow for codename being within brackets on certain OS
-    if grains.get("lsb_distrib_codename", "") and (
-        any(os in grains.get("os", "") for os in ["Rocky", "AlmaLinux", "AstraLinuxSE"])
-    ):
-        test_strg = grains["lsb_distrib_codename"].split("(", maxsplit=1)
-        if len(test_strg) >= 2:
-            test_strg_2 = test_strg[1].split(")", maxsplit=1)
-            if grains["os"] == "AstraLinuxSE":
-                # AstraLinuxSE has version aka 'Smolensk 1.6'
-                grains["lsb_distrib_codename"] = test_strg_2[0].split()[0].lower()
-            else:
-                grains["lsb_distrib_codename"] = test_strg_2[0]
-
-    grains["oscodename"] = grains.get("lsb_distrib_codename", "").strip() or oscodename
-    if "Red Hat" in grains["oscodename"]:
-        grains["oscodename"] = oscodename
-    if "os" not in grains:
-        grains["os"] = _derive_os_grain(grains["osfullname"])
-    if "SUSE_SUPPORT_PRODUCT" in os_release and "SUSE_SUPPORT_PRODUCT_VERSION":
-        # It's a workaround for very specific case of SL Micro 6.2
-        # SL Micro 6.2 is different than prevoius ones and identifies itself
-        # as SLES-16, but transactional. This workaround was made to make the grains
-        # of SL Micro 6.2 aligned with the previous versions.
-        grains["oscodename"] = os_release.get(
-            "SUSE_PRETTY_NAME",
-            f"{os_release['SUSE_SUPPORT_PRODUCT']} {os_release['SUSE_SUPPORT_PRODUCT_VERSION']}",
-        )
-        grains["osrelease"] = os_release["SUSE_SUPPORT_PRODUCT_VERSION"]
-        if os_release["SUSE_SUPPORT_PRODUCT"] == "SUSE Linux Micro":
-            grains["osfullname"] = "SL-Micro"
-    # this assigns family names based on the os name
-    # family defaults to the os name if not found
-    grains["os_family"] = _OS_FAMILY_MAP.get(grains["os"], grains["os"])
-    return grains
-
-
-def _osarch(os_family, cpuarch):
-    """
-    Return the osarch grain
-
-    This grain will be used for platform-specific considerations such
-    as package management. Fall back to the given CPU architecture.
-    """
-    if os_family == "Debian":
-        return __salt__["cmd.run"]("dpkg --print-architecture").strip()
-    if os_family in ("NILinuxRT", "Poky"):
-        archinfo = {}
-        for line in __salt__["cmd.run"]("opkg print-architecture").splitlines():
-            if line.startswith("arch"):
-                _, arch, priority = line.split()
-                archinfo[arch.strip()] = int(priority.strip())
-
-        # Return osarch in priority order (higher to lower)
-        return sorted(archinfo, key=archinfo.get, reverse=True)
-
-    return cpuarch
-
-
 def _osrelease_data(os, osfullname, osrelease):
     """
     Derive osrelease_info, osmajorrelease, and osfinger.
@@ -2156,126 +798,34 @@ def _osrelease_data(os, osfullname, osrelease):
             grains["osrelease_info"],
         )
 
-    if os in (
-        "Debian",
-        "FreeBSD",
-        "OpenBSD",
-        "NetBSD",
-        "Mac",
-        "Raspbian",
-        "AlmaLinux",
-    ):
-        os_name = os
-    else:
-        os_name = osfullname
-    grains["osfinger"] = "{}-{}".format(
-        os_name,
-        osrelease if os in ("Ubuntu", "Pop", "NixOS") else grains["osrelease_info"][0],
-    )
-
-    return grains
-
-
-def _selinux():
-    """
-    Return the selinux grain
-    """
-    selinux = {"enabled": (__salt__["cmd.retcode"]("selinuxenabled") == 0)}
-    if _linux_bin_exists("getenforce"):
-        selinux["enforced"] = __salt__["cmd.run"]("getenforce").strip()
-    return selinux
-
-
-def _systemd():
-    """
-    Return the systemd grain
-    """
-    systemd_version = "UNDEFINED"
-    systemd_features = ""
-    try:
-        systemd_output = __salt__["cmd.run_all"]("systemctl --version")
-    except Exception:  # pylint: disable=broad-except
-        log.error("Exception while executing `systemctl --version`", exc_info=True)
-        return {
-            "version": systemd_version,
-            "features": systemd_features,
-        }
-    if systemd_output.get("retcode") == 0:
-        systemd_info = systemd_output.get("stdout", "").splitlines()
-        try:
-            if systemd_info[0].startswith("systemd "):
-                systemd_version = systemd_info[0].split()[1]
-                systemd_features = systemd_info[1]
-        except IndexError:
-            pass
-    if systemd_version == "UNDEFINED" or systemd_features == "":
-        log.error(
-            "Unexpected output returned by `systemctl --version`: %s", systemd_output
-        )
-    return {
-        "version": systemd_version,
-        "features": systemd_features,
-    }
-
-
-def _smartos_os_data():
-    grains = {}
-    # See https://github.com/joyent/smartos-live/issues/224
-    if HAS_UNAME:
-        uname_v = os.uname()[3]  # format: joyent_20161101T004406Z
-    else:
-        uname_v = os.name
-    uname_v = uname_v[uname_v.index("_") + 1 :]
-    grains["os"] = grains["osfullname"] = "SmartOS"
-    # store a parsed version of YYYY.MM.DD as osrelease
-    grains["osrelease"] = ".".join(
-        [
-            uname_v.split("T")[0][0:4],
-            uname_v.split("T")[0][4:6],
-            uname_v.split("T")[0][6:8],
-        ]
-    )
-    # store a untouched copy of the timestamp in osrelease_stamp
-    grains["osrelease_stamp"] = uname_v
+    name = os if os in ("Debian", "Raspbian") else osfullname
+    version = osrelease if os == "Ubuntu" else osrelease_info[0]
+    grains["osfinger"] = f"{name}-{version}"
     return grains
 
 
 def os_data():
-    """
-    Return grains pertaining to the operating system
-    """
-    grains = {
-        "num_gpus": 0,
-        "gpus": [],
-    }
-
-    # Windows Server 2008 64-bit
-    # ('Windows', 'MINIONNAME', '2008ServerR2', '6.1.7601', 'AMD64',
-    #  'Intel64 Fam ily 6 Model 23 Stepping 6, GenuineIntel')
-    # Ubuntu 10.04
-    # ('Linux', 'MINIONNAME', '2.6.32-38-server',
-    # '#83-Ubuntu SMP Wed Jan 4 11:26:59 UTC 2012', 'x86_64', '')
-
-    # pylint: disable=unpacking-non-sequence
-    (
-        grains["kernel"],
-        grains["nodename"],
-        grains["kernelrelease"],
-        grains["kernelversion"],
-        grains["cpuarch"],
-        _,
-    ) = platform.uname()
-    # pylint: enable=unpacking-non-sequence
-
-    if salt.utils.platform.is_windows():
-        grains["os"] = "Windows"
-        grains["os_family"] = "Windows"
-        grains.update(_memdata(grains))
-        grains.update(_windows_platform_data())
-        grains.update(_windows_cpudata())
-        grains.update(_windows_virtual(grains))
-        grains.update(_ps(grains))
-
+    system = platform.uname()
+    grains = dict(
+        kernel=system.system,
+        nodename=system.node,
+        kernelrelease=system.release,
+        cpuarch=system.machine,
+    )
+    if system.system == "Windows":
+        grains.update(
+            os="Windows",
+            os_family="Windows",
+            ps="tasklist.exe",
+            num_cpus=int(os.environ.get("NUMBER_OF_PROCESSORS", "1")),
+            osrelease=platform.release(),
+            osversion=platform.version(),
+        )
+        details = _windows_platform_data()
+        grains.update(_windows_virtual({**grains, **details}))
+        for key in ("kernelrelease", "osfullname", "osrelease", "osversion"):
+            if details.get(key):
+                grains[key] = details[key]
         if "Server" in grains["osrelease"]:
             osrelease_info = grains["osrelease"].split("Server", 1)
             osrelease_info[1] = osrelease_info[1].lstrip("R")
@@ -2296,116 +846,50 @@ def os_data():
         grains["init"] = "Windows"
 
         return grains
-    elif salt.utils.platform.is_linux():
-        # Add SELinux grain, if you have it
-        if _linux_bin_exists("selinuxenabled"):
-            log.trace("Adding selinux grains")
-            grains["selinux"] = _selinux()
 
-        # Add systemd grain, if you have it
-        if _linux_bin_exists("systemctl") and _linux_bin_exists("localectl"):
-            log.trace("Adding systemd grains")
-            grains["systemd"] = _systemd()
-
-        # Add init grain
-        log.trace("Adding init grain")
-        grains["init"] = _linux_init_system()
-
-        grains.update(_linux_distribution_data())
-        grains.update(_linux_cpudata())
-        grains.update(_linux_gpu_data())
-
-        # only if devicetree is mounted
-        if os.path.isdir("/proc/device-tree"):
-            grains.update(_linux_devicetree_platform_data())
-    else:
-        grains["os"] = grains["kernel"]
-        grains["os_family"] = "Unknown"
-
-    grains["osarch"] = _osarch(grains.get("os_family"), grains.get("cpuarch"))
-
-    grains.update(_memdata(grains))
-
-    # Get the hardware and bios data
-    grains.update(_hw_data(grains))
-
-    # Load the virtual machine info
-    grains.update(_virtual(grains))
-    grains.update(_virtual_hv(grains))
-    grains.update(_ps(grains))
-
-    if grains.get("osrelease", ""):
+    if system.system == "Darwin":
         grains.update(
-            _osrelease_data(grains["os"], grains["osfullname"], grains["osrelease"])
+            os="MacOS",
+            os_family="MacOS",
+            osfullname="MacOS",
+            osrelease=platform.mac_ver()[0],
+            osarch=system.machine,
+            init="launchd",
+            ps="ps auxwww",
         )
-
-    return grains
-
-
-def locale_info():
-    """
-    Provides
-        defaultlanguage
-        defaultencoding
-    """
-    grains = {}
-    grains["locale_info"] = {}
-
-
-    try:
-        (
-            grains["locale_info"]["defaultlanguage"],
-            grains["locale_info"]["defaultencoding"],
-        ) = locale.getlocale()
-    except Exception:  # pylint: disable=broad-except
-        grains["locale_info"]["defaultlanguage"] = "unknown"
-        grains["locale_info"]["defaultencoding"] = "unknown"
-    grains["locale_info"]["detectedencoding"] = __salt_system_encoding__
-
-    grains["locale_info"]["timezone"] = "unknown"
-    if _DATEUTIL_TZ:
-        try:
-            grains["locale_info"]["timezone"] = datetime.datetime.now(
-                dateutil.tz.tzlocal()
-            ).tzname()
-        except UnicodeDecodeError:
-            # Because the method 'tzname' is not a part of salt the decoding error cant be fixed.
-            # The error is in datetime in the python2 lib
-            if salt.utils.platform.is_windows():
-                grains["locale_info"]["timezone"] = time.tzname[0].decode("mbcs")
-
+    elif system.system == "Linux":
+        data = salt.utils.platform._freedesktop_os_release()
+        name = salt.utils.platform.native_os("Linux", data["ID"], "minion")
+        grains.update(_parse_lsb_release())
+        grains.update(
+            os=name,
+            os_family="Debian",
+            osfullname=data["NAME"],
+            osrelease=data.get("VERSION_ID", grains.pop("lsb_distrib_release", "")),
+            oscodename=data.get(
+                "VERSION_CODENAME", grains.get("lsb_distrib_codename", "")
+            ),
+            osarch=__salt__["cmd.run"]("dpkg --print-architecture").strip(),
+            init=_linux_init_system(),
+            ps="ps -efHww",
+        )
+        grains.setdefault("lsb_distrib_codename", grains["oscodename"])
+        grains.update(_linux_cpudata())
+    else:
+        return grains
+    grains.update(
+        _osrelease_data(grains["os"], grains["osfullname"], grains["osrelease"])
+    )
+    grains.update(_virtual(grains))
     return grains
 
 
 def hostname():
-    """
-    Return fqdn, hostname, domainname
-
-    .. note::
-        On Windows the ``domain`` grain may refer to the dns entry for the host
-        instead of the Windows domain to which the host is joined. It may also
-        be empty if not a part of any domain. Refer to the ``windowsdomain``
-        grain instead
-    """
-    # This is going to need some work
-    # Provides:
-    #   fqdn
-    #   host
-    #   localhost
-    #   domain
+    """Return the fully qualified name, host and DNS domain."""
     global __FQDN__
     grains = {}
-
-
-    grains["localhost"] = socket.gethostname()
     if __FQDN__ is None:
         __FQDN__ = salt.utils.network.get_fqhostname()
-
-    # On some distros (notably FreeBSD) if there is no hostname set
-    # salt.utils.network.get_fqhostname() will return None.
-    # In this case we punt and log a message at error level, but force the
-    # hostname and domain to be localhost.localdomain
-    # Otherwise we would stacktrace below
     if __FQDN__ is None:  # still!
         log.error(
             "Having trouble getting a hostname.  Does this machine have its hostname"
@@ -2418,87 +902,10 @@ def hostname():
     return grains
 
 
-def append_domain():
-    """
-    Return append_domain if set
-    """
-
-    grain = {}
-
-
-    if "append_domain" in __opts__:
-        grain["append_domain"] = __opts__["append_domain"]
-    return grain
-
-
-def fqdns():
-    """
-    Return all known FQDNs for the system by enumerating all interfaces and
-    then trying to reverse resolve them (excluding 'lo' interface).
-    To disable the fqdns grain, add "fqdns" to "disabled_grains" in the minion
-    configuration file.
-    """
-    # Provides:
-    # fqdns
-    opt = {"fqdns": []}
-    if "fqdns" not in __opts__.get("disabled_grains", []):
-        opt = __salt__["network.fqdns"]()
-    return opt
-
-
 def ip_fqdn():
-    """
-    Return ip address and FQDN grains
-    """
-
     ret = {}
     ret["ipv4"] = salt.utils.network.ip_addrs(include_loopback=True)
     ret["ipv6"] = salt.utils.network.ip_addrs6(include_loopback=True)
-
-    _fqdn = hostname()["fqdn"]
-    # ``socket.getaddrinfo`` has no Python-level timeout.  On macOS (and
-    # any host whose resolver can't answer for its own hostname) this
-    # blocks for the full OS timeout per address family -- up to ~25s on
-    # macOS when the hostname is a ``.local`` mDNS name.  Wrap each
-    # family's lookup in a bounded thread so a stuck resolver can't stall
-    # grain refresh (which, on the master, happens during ``salt-master``
-    # startup).  See #62168.
-    fqdn_resolution_timeout = 5
-    for socket_type, ipv_num in ((socket.AF_INET, "4"), (socket.AF_INET6, "6")):
-        key = "fqdn_ip" + ipv_num
-        if not ret["ipv" + ipv_num]:
-            ret[key] = []
-        else:
-            start_time = datetime.datetime.now(tz=datetime.timezone.utc)
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            try:
-                future = pool.submit(socket.getaddrinfo, _fqdn, None, socket_type)
-                try:
-                    info = future.result(timeout=fqdn_resolution_timeout)
-                except concurrent.futures.TimeoutError:
-                    raise OSError(
-                        f"getaddrinfo exceeded {fqdn_resolution_timeout}s"
-                        f" for {_fqdn!r}"
-                    )
-                ret[key] = list({item[4][0] for item in info})
-            except (OSError, UnicodeError):
-                timediff = datetime.datetime.now(tz=datetime.timezone.utc) - start_time
-                if timediff.seconds > 5 and __opts__["__role"] == "master":
-                    log.warning(
-                        'Unable to find IPv%s record for "%s" causing a %s '
-                        "second timeout when rendering grains. Set the dns or "
-                        "/etc/hosts for IPv%s to clear this.",
-                        ipv_num,
-                        _fqdn,
-                        timediff,
-                        ipv_num,
-                    )
-                ret[key] = []
-            finally:
-                # Don't wait for a potentially-stuck ``getaddrinfo`` worker
-                # on shutdown -- the system call can't be cancelled, so
-                # block only on the timeout above.
-                pool.shutdown(wait=False, cancel_futures=True)
 
     return ret
 
@@ -2510,7 +917,6 @@ def ip_interfaces():
     """
     # Provides:
     #   ip_interfaces
-
 
     ret = {}
     ifaces = _get_interfaces()
@@ -2529,67 +935,6 @@ def ip_interfaces():
     return {"ip_interfaces": ret}
 
 
-def ip4_interfaces():
-    """
-    Provide a dict of the connected interfaces and their ip4 addresses
-    The addresses will be passed as a list for each interface
-    """
-    # Provides:
-    #   ip_interfaces
-
-
-    ret = {}
-    ifaces = _get_interfaces()
-    for face in ifaces:
-        iface_ips = []
-        for inet in ifaces[face].get("inet", []):
-            if "address" in inet:
-                iface_ips.append(inet["address"])
-        for secondary in ifaces[face].get("secondary", []):
-            if "address" in secondary and secondary.get("type") == "inet":
-                iface_ips.append(secondary["address"])
-        ret[face] = iface_ips
-    return {"ip4_interfaces": ret}
-
-
-def ip6_interfaces():
-    """
-    Provide a dict of the connected interfaces and their ip6 addresses
-    The addresses will be passed as a list for each interface
-    """
-    # Provides:
-    #   ip_interfaces
-
-
-    ret = {}
-    ifaces = _get_interfaces()
-    for face in ifaces:
-        iface_ips = []
-        for inet in ifaces[face].get("inet6", []):
-            if "address" in inet:
-                iface_ips.append(inet["address"])
-        for secondary in ifaces[face].get("secondary", []):
-            if "address" in secondary and secondary.get("type") == "inet6":
-                iface_ips.append(secondary["address"])
-        ret[face] = iface_ips
-    return {"ip6_interfaces": ret}
-
-
-def hwaddr_interfaces():
-    """
-    Provide a dict of the connected interfaces and their
-    hw addresses (Mac Address)
-    """
-    # Provides:
-    #   hwaddr_interfaces
-    ret = {}
-    ifaces = _get_interfaces()
-    for face in ifaces:
-        if "hwaddr" in ifaces[face]:
-            ret[face] = ifaces[face]["hwaddr"]
-    return {"hwaddr_interfaces": ret}
-
-
 def dns():
     """
     Parse the resolver configuration file
@@ -2598,7 +943,7 @@ def dns():
     """
     # Provides:
     #   dns
-    if salt.utils.platform.is_windows() or "proxyminion" in __opts__:
+    if salt.utils.platform.is_windows():
         return {}
 
     if os.path.exists("/run/systemd/resolve/resolv.conf"):
@@ -2613,64 +958,8 @@ def dns():
     return {"dns": resolv} if resolv else {}
 
 
-def get_machine_id():
-    """
-    Provide the machine-id for machine/virtualization combination
-    """
-    # Provides:
-    #   machine-id
-    return _get_machine_identifier()
-
-
-def cwd():
-    """
-    Current working directory
-    """
-    return {"cwd": os.getcwd()}
-
-
-def path():
-    """
-    Return the path
-    """
-    # Provides:
-    #   path
-    #   systempath
-    _path = salt.utils.stringutils.to_unicode(os.environ.get("PATH", "").strip())
-    return {
-        "path": _path,
-        "systempath": _path.split(os.path.pathsep),
-    }
-
-
 def pythonversion():
-    """
-    Return the Python version
-    """
-    # Provides:
-    #   pythonversion
-    #   pythonrelease
-    #   pythonrelease_info
-    #
-    # ``pythonversion`` is a list rather than a dotted string, which is
-    # inconsistent with the ``<foo>release`` / ``<foo>release_info`` pair used
-    # by the other version grains (e.g. ``osrelease`` / ``osrelease_info``).
-    # ``pythonrelease`` and ``pythonrelease_info`` follow that convention;
-    # ``pythonversion`` is kept unchanged for backwards compatibility.
-    return {
-        "pythonversion": list(sys.version_info),
-        "pythonrelease": platform.python_version(),
-        "pythonrelease_info": list(sys.version_info),
-    }
-
-
-def pythonpath():
-    """
-    Return the Python path
-    """
-    # Provides:
-    #   pythonpath
-    return {"pythonpath": sys.path}
+    return {"pythonversion": list(sys.version_info)}
 
 
 def pythonexecutable():
@@ -2704,20 +993,6 @@ def saltversion():
     return {"saltversion": __version__}
 
 
-def zmqversion():
-    """
-    Return the zeromq version
-    """
-    # Provides:
-    #   zmqversion
-    try:
-        import zmq
-
-        return {"zmqversion": zmq.zmq_version()}  # pylint: disable=no-member
-    except ImportError:
-        return {}
-
-
 def saltversioninfo():
     """
     Return the version_info of salt
@@ -2731,144 +1006,6 @@ def saltversioninfo():
     return {"saltversioninfo": list(__version_info__)}
 
 
-def _hw_data(osdata):
-    """
-    Get system specific hardware data from dmidecode
-
-    Provides
-        biosversion
-        biosvendor
-        boardname
-        productname
-        manufacturer
-        serialnumber
-        biosreleasedate
-        uuid
-
-    .. versionadded:: 0.9.5
-    """
-
-
-    grains = {}
-
-    # For Xen para-virtualized guests read UUID from /sys/hypervisor/uuid.
-    # This file also exists on Xen Dom0 but contains all-zeros; skip that
-    # sentinel value so the real DMI/smbios UUID is used on Dom0 hosts.
-    if osdata["kernel"] == "Linux" and os.path.exists("/sys/hypervisor/uuid"):
-        try:
-            with salt.utils.files.fopen("/sys/hypervisor/uuid", "rb") as ifile:
-                hypervisor_uuid = salt.utils.stringutils.to_unicode(
-                    ifile.read().strip(), errors="replace"
-                ).lower()
-                # All-zero UUID is the Dom0 sentinel; ignore it.
-                if hypervisor_uuid and hypervisor_uuid.strip("0-"):
-                    grains["uuid"] = hypervisor_uuid
-                    log.debug(
-                        "Read UUID from /sys/hypervisor/uuid for para-virtualized guest: %s",
-                        grains["uuid"],
-                    )
-        except OSError as err:
-            log.debug("Unable to read /sys/hypervisor/uuid: %s", err)
-
-    if osdata["kernel"] == "Linux" and os.path.exists("/sys/class/dmi/id"):
-        # On many Linux distributions basic firmware information is available via sysfs
-        # requires CONFIG_DMIID to be enabled in the Linux kernel configuration
-        sysfs_firmware_info = {
-            "biosversion": "bios_version",
-            "biosvendor": "bios_vendor",
-            "boardname": "board_name",
-            "productname": "product_name",
-            "manufacturer": "sys_vendor",
-            "biosreleasedate": "bios_date",
-            "uuid": "product_uuid",
-            "serialnumber": "product_serial",
-        }
-        for key, fw_file in sysfs_firmware_info.items():
-            # Skip UUID if already read from /sys/hypervisor/uuid (Xen PV guests)
-            if key == "uuid" and "uuid" in grains:
-                continue
-            contents_file = os.path.join("/sys/class/dmi/id", fw_file)
-            if os.path.exists(contents_file):
-                try:
-                    with salt.utils.files.fopen(contents_file, "rb") as ifile:
-                        grains[key] = salt.utils.stringutils.to_unicode(
-                            ifile.read().strip(), errors="replace"
-                        )
-                        if key == "uuid":
-                            grains["uuid"] = grains["uuid"].lower()
-                except UnicodeDecodeError:
-                    # Some firmwares provide non-valid 'product_name'
-                    # files, ignore them
-                    log.debug(
-                        "The content in /sys/devices/virtual/dmi/id/product_name is not"
-                        " valid"
-                    )
-                except OSError as err:
-                    # PermissionError is new to Python 3, but corresponds to the EACESS and
-                    # EPERM error numbers. Use those instead here for PY2 compatibility.
-                    if err.errno == EACCES or err.errno == EPERM:
-                        # Skip the grain if non-root user has no access to the file.
-                        pass
-    elif salt.utils.path.which_bin(["dmidecode", "smbios"]) is not None and not (
-        salt.utils.platform.is_smartos()
-        or (  # SunOS on SPARC - 'smbios: failed to load SMBIOS: System does not export an SMBIOS table'
-            osdata["kernel"] == "SunOS" and osdata["cpuarch"].startswith("sparc")
-        )
-    ):
-        # On SmartOS (possibly SunOS also) smbios only works in the global zone
-        # smbios is also not compatible with linux's smbios (smbios -s = print summarized)
-        uuid = __salt__["smbios.get"]("system-uuid")
-        if uuid is not None:
-            uuid = uuid.lower()
-        else:
-            uuid = grains.get("uuid")
-        grains = {
-            "biosversion": __salt__["smbios.get"]("bios-version"),
-            "biosvendor": __salt__["smbios.get"]("bios-vendor"),
-            "productname": __salt__["smbios.get"]("system-product-name"),
-            "manufacturer": __salt__["smbios.get"]("system-manufacturer"),
-            "biosreleasedate": __salt__["smbios.get"]("bios-release-date"),
-            "uuid": uuid,
-        }
-        grains = {key: val for key, val in grains.items() if val is not None}
-        for serial in (
-            "system-serial-number",
-            "chassis-serial-number",
-            "baseboard-serial-number",
-        ):
-            serial = __salt__["smbios.get"](serial)
-            if serial is not None:
-                grains["serialnumber"] = serial
-                break
-    elif salt.utils.path.which_bin(["fw_printenv"]) is not None:
-        # ARM Linux devices expose UBOOT env variables via fw_printenv
-        hwdata = {
-            "manufacturer": "manufacturer",
-            "serialnumber": "serial#",
-            "productname": "DeviceDesc",
-        }
-        for grain_name, cmd_key in hwdata.items():
-            result = __salt__["cmd.run_all"](f"fw_printenv {cmd_key}")
-            if result["retcode"] == 0:
-                uboot_keyval = result["stdout"].split("=")
-                grains[grain_name] = _clean_value(grain_name, uboot_keyval[1])
-    return grains
-
-
-def get_server_id():
-    """
-    Provides an integer based on the FQDN of a machine.
-    Useful as server-id in MySQL replication or anywhere else you'll need an ID
-    like this.
-    """
-    # Provides:
-    #   server_id
-
-    id_ = __opts__.get("id", "")
-    hash_ = int(hashlib.sha256(id_.encode()).hexdigest(), 16)
-    return {"server_id": abs(hash_ % (2**31))}
-
-
 def get_master():
     """
     Provides the minion with the name of its master.
@@ -2877,90 +1014,3 @@ def get_master():
     # Provides:
     #   master
     return {"master": __opts__.get("master", "")}
-
-
-def default_gateway():
-    """
-    Populates grains which describe whether a server has a default gateway
-    configured or not. Uses `ip -4 route show` and `ip -6 route show` and greps
-    for a `default` at the beginning of any line. Assuming the standard
-    `default via <ip>` format for default gateways, it will also parse out the
-    ip address of the default gateway, and put it in ip4_gw or ip6_gw.
-
-    If the `ip` command is unavailable, no grains will be populated.
-
-    Currently does not support multiple default gateways. The grains will be
-    set to the first default gateway found.
-
-    List of grains:
-
-        ip4_gw: True  # ip/True/False if default ipv4 gateway
-        ip6_gw: True  # ip/True/False if default ipv6 gateway
-        ip_gw: True   # True if either of the above is True, False otherwise
-    """
-    grains = {}
-    ip_bin = salt.utils.path.which("ip")
-    if not ip_bin:
-        return {}
-    grains["ip_gw"] = False
-    grains["ip4_gw"] = False
-    grains["ip6_gw"] = False
-    for ip_version in ("4", "6"):
-        try:
-            out = __salt__["cmd.run"]([ip_bin, "-" + ip_version, "route", "show"])
-            for line in out.splitlines():
-                if line.startswith("default"):
-                    grains["ip_gw"] = True
-                    grains[f"ip{ip_version}_gw"] = True
-                    try:
-                        via, gw_ip = line.split()[1:3]
-                    except ValueError:
-                        pass
-                    else:
-                        if via == "via":
-                            grains[f"ip{ip_version}_gw"] = gw_ip
-                    break
-        except Exception:  # pylint: disable=broad-except
-            continue
-    return grains
-
-
-def kernelparams():
-    """
-    Return the kernel boot parameters
-    """
-    if salt.utils.platform.is_windows():
-        # TODO: add grains using `bcdedit /enum {current}`
-        return {}
-    else:
-        try:
-            with salt.utils.files.fopen(
-                "/proc/cmdline", "r", errors="surrogateescape"
-            ) as fhr:
-                cmdline = fhr.read()
-                grains = {"kernelparams": []}
-                for data in [
-                    item.split("=") for item in salt.utils.args.shlex_split(cmdline)
-                ]:
-                    value = None
-                    if len(data) == 2:
-                        value = data[1].strip('"')
-
-                    grains["kernelparams"] += [(data[0], value)]
-        except FileNotFoundError:
-            grains = {}
-        except OSError as exc:
-            grains = {}
-            log.debug("Failed to read /proc/cmdline: %s", exc)
-
-        return grains
-
-
-def fibre_channel_host():
-    """
-    Determine whether the minion is a fibre channel host
-    """
-    grains = {"fibre_channel_host": False}
-    if file.directory_exists("/sys/class/fc_host"):
-        grains["fibre_channel_host"] = True
-    return grains

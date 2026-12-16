@@ -69,7 +69,6 @@ SALT_INTERNAL_LOADERS_PATHS = (
     str(SALT_BASE_PATH / "spm" / "pkgdb"),
     str(SALT_BASE_PATH / "spm" / "pkgfiles"),
     str(SALT_BASE_PATH / "states"),
-    str(SALT_BASE_PATH / "thorium"),
     str(SALT_BASE_PATH / "tops"),
     str(SALT_BASE_PATH / "utils"),
     str(SALT_BASE_PATH / "wheel"),
@@ -1449,28 +1448,6 @@ def grains(opts, force_refresh=False, proxy=None, context=None, loaded_base_name
             salt.utils.dictupdate.update(grains_data, ret)
         else:
             grains_data.update(ret)
-
-    if opts.get("proxy_merge_grains_in_module", True) and proxy:
-        try:
-            proxytype = proxy.opts["proxy"]["proxytype"]
-            if proxytype + ".grains" in proxy:
-                if (
-                    proxytype + ".initialized" in proxy
-                    and proxy[proxytype + ".initialized"]()
-                ):
-                    try:
-                        proxytype = proxy.opts["proxy"]["proxytype"]
-                        ret = proxy[proxytype + ".grains"]()
-                        if grains_deep_merge:
-                            salt.utils.dictupdate.update(grains_data, ret)
-                        else:
-                            grains_data.update(ret)
-                    except Exception:  # pylint: disable=broad-except
-                        log.critical(
-                            "Failed to run proxy's grains function!", exc_info=True
-                        )
-        except KeyError:
-            pass
 
     grains_data.update(opts["grains"])
     # Write cache if enabled

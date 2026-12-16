@@ -11,6 +11,7 @@ import salt.utils.files
 import salt.utils.hashutils
 import salt.utils.path
 import salt.utils.url
+from salt.exceptions import SaltConfigurationError
 from salt.config import DEFAULT_HASH_TYPE
 
 log = logging.getLogger(__name__)
@@ -48,8 +49,8 @@ def sync(
     adds and updates modules, ``True`` also removes any that are not in the
     file roots. ``None`` (the default) defers to ``clean_dynamic_modules``.
     """
-    if saltenv is None:
-        saltenv = ["base"]
+    if saltenv not in (None, "base", ["base"], ("base",)):
+        raise SaltConfigurationError("Extension sync supports only base")
 
     if extmod_whitelist is None:
         extmod_whitelist = opts["extmod_whitelist"]
@@ -69,8 +70,6 @@ def sync(
             "extmod_blacklist must be a string or dictionary: %s", extmod_blacklist
         )
 
-    if isinstance(saltenv, str):
-        saltenv = saltenv.split(",")
     ret = []
     remote = set()
     source = salt.utils.url.create("_" + form)
@@ -88,57 +87,50 @@ def sync(
                         mod_dir,
                     )
             with salt.fileclient.get_file_client(opts) as fileclient:
-                for sub_env in saltenv:
-                    log.info("Syncing %s for environment '%s'", form, sub_env)
-                    cache = []
-                    log.info("Loading cache from %s, for %s", source, sub_env)
-                    # Grab only the desired files (.py, .pyx, .so)
-                    cache.extend(
-                        fileclient.cache_dir(
-                            source,
-                            sub_env,
-                            include_empty=False,
-                            include_pat=r"E@\.(pyx?|so|zip)$",
-                            exclude_pat=None,
-                        )
-                    )
-                    local_cache_dir = os.path.join(
-                        opts["cachedir"], "files", sub_env, f"_{form}"
-                    )
-                    log.debug("Local cache dir: '%s'", local_cache_dir)
-                    for fn_ in cache:
-                        relpath = os.path.relpath(fn_, local_cache_dir)
-                        relname = os.path.splitext(relpath)[0].replace(os.sep, ".")
-                        if (
-                            extmod_whitelist
-                            and form in extmod_whitelist
-                            and relname not in extmod_whitelist[form]
-                        ):
-                            continue
-                        if (
-                            extmod_blacklist
-                            and form in extmod_blacklist
-                            and relname in extmod_blacklist[form]
-                        ):
-                            continue
-                        remote.add(relpath)
-                        dest = os.path.join(mod_dir, relpath)
-                        log.info("Copying '%s' to '%s'", fn_, dest)
-                        if os.path.isfile(dest):
-                            # The file is present, if the sum differs replace it
-                            hash_type = opts.get("hash_type", DEFAULT_HASH_TYPE)
-                            src_digest = salt.utils.hashutils.get_hash(fn_, hash_type)
-                            dst_digest = salt.utils.hashutils.get_hash(dest, hash_type)
-                            if src_digest != dst_digest:
-                                # The downloaded file differs, replace!
-                                shutil.copyfile(fn_, dest)
-                                ret.append(f"{form}.{relname}")
-                        else:
-                            dest_dir = os.path.dirname(dest)
-                            if not os.path.isdir(dest_dir):
-                                os.makedirs(dest_dir)
+                cache = fileclient.cache_dir(
+                    source,
+                    "base",
+                    include_empty=False,
+                    include_pat=r"E@\.(pyx?|so|zip)$",
+                    exclude_pat=None,
+                )
+                local_cache_dir = os.path.join(
+                    opts["cachedir"], "files", "base", f"_{form}"
+                )
+                log.debug("Local cache dir: '%s'", local_cache_dir)
+                for fn_ in cache:
+                    relpath = os.path.relpath(fn_, local_cache_dir)
+                    relname = os.path.splitext(relpath)[0].replace(os.sep, ".")
+                    if (
+                        extmod_whitelist
+                        and form in extmod_whitelist
+                        and relname not in extmod_whitelist[form]
+                    ):
+                        continue
+                    if (
+                        extmod_blacklist
+                        and form in extmod_blacklist
+                        and relname in extmod_blacklist[form]
+                    ):
+                        continue
+                    remote.add(relpath)
+                    dest = os.path.join(mod_dir, relpath)
+                    log.info("Copying '%s' to '%s'", fn_, dest)
+                    if os.path.isfile(dest):
+                        # The file is present, if the sum differs replace it
+                        hash_type = opts.get("hash_type", DEFAULT_HASH_TYPE)
+                        src_digest = salt.utils.hashutils.get_hash(fn_, hash_type)
+                        dst_digest = salt.utils.hashutils.get_hash(dest, hash_type)
+                        if src_digest != dst_digest:
+                            # The downloaded file differs, replace!
                             shutil.copyfile(fn_, dest)
                             ret.append(f"{form}.{relname}")
+                    else:
+                        dest_dir = os.path.dirname(dest)
+                        if not os.path.isdir(dest_dir):
+                            os.makedirs(dest_dir)
+                        shutil.copyfile(fn_, dest)
+                        ret.append(f"{form}.{relname}")
 
             touched = bool(ret)
             if clean is None:

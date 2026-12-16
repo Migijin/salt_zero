@@ -1,13 +1,24 @@
-# Runtime audit against ed72808e11
+# Runtime audit through Phase 1C
 
 Paths are relative to salt/. Counts are physical source lines. Consumer examples
 come from AST imports and literal injected calls normalized to public Salt
-paths. Each row shows up to three plus a count of other callers. Removed files
+paths at the Phase 1B audit. These are historical examples. Removed files
 show former consumers. Imports may be conditional. Loader categories and
 aliases indicate possible dispatch. See capabilities.md for observed functions.
 Core interfaces support the listed callers or loader paths. Compat candidates
 can leave with their providers. Unreferenced shared helpers were checked separately.
 The package marker, Debian network templates and Git SSH wrappers are data.
+
+Phase 1C updated physical counts for current files. Historical rows retain
+their earlier size. See [grain consumers](grains.md) for the current platform
+edges. In particular, cmdmod still imports extra.shell, core uses cmdmod and
+resolver parsing, and config reads psutil independently. Disk discovery,
+SMBIOS, win_osinfo and generic linux_service left the call graph. The Debian
+network provider replaces the non-Debian fallback. The registry, resource
+cache and managing-minion interfaces remain required even when resource
+operating systems differ from the native host. Git configuration parsing
+serves WinRepo. Shared POSIX file, process, interface and account primitives
+remain necessary across the supported hosts.
 
 | File | Lines | Decision and role | Consumer examples or entry |
 |---|---:|---|---|
@@ -44,7 +55,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | client/mixins.py | 701 | Core · remote jobs | runner, wheel |
 | cluster/__init__.py | 1 | Removed · engine | master |
 | cluster/healthchecks.py | 179 | Moved · engine | master |
-| config/__init__.py | 3150 | Core · config validation | cache, cli.call, client +24 |
+| config/__init__.py | 3010 | Core · config validation | cache, cli.call, client +24 |
 | config/schemas/__init__.py | 8 | Removed · config validation | package |
 | config/schemas/common.py | 58 | Removed · config validation | config.schemas.minion |
 | config/schemas/esxcluster.py | 226 | Removed · config validation | loader esxcluster |
@@ -71,44 +82,44 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | ext/backports_abc.py | 216 | Removed · vendored compatibility | loader backports_abc |
 | ext/compat/__init__.py | 1 | Compat · engine | _compat, _logging, _logging.handlers +315 |
 | ext/compat/grains/__init__.py | 0 | Compat · platform discovery | package |
-| ext/compat/grains/core.py | 2966 | Compat · platform discovery | config |
-| ext/compat/grains/disks.py | 187 | Compat · platform discovery | loader disks |
-| ext/compat/grains/extra.py | 103 | Compat · platform discovery | modules.cmdmod |
-| ext/compat/grains/lvm.py | 79 | Compat · platform discovery | loader lvm |
-| ext/compat/grains/pending_reboot.py | 27 | Compat · platform discovery | loader pending_reboot |
+| ext/compat/grains/core.py | 1016 | Compat · platform discovery | loader grains, see grains.md |
+| ext/compat/grains/disks.py | 187 | Removed · platform discovery | loader disks |
+| ext/compat/grains/extra.py | 48 | Compat · platform discovery | modules.cmdmod |
+| ext/compat/grains/lvm.py | 60 | Compat · platform discovery | loader lvm |
+| ext/compat/grains/pending_reboot.py | 27 | Removed · platform discovery | loader pending_reboot |
 | ext/compat/modules/__init__.py | 0 | Compat · execution interface | utils.files |
-| ext/compat/modules/alternatives.py | 245 | Compat · execution interface | loader alternatives |
+| ext/compat/modules/alternatives.py | 106 | Compat · execution interface | loader alternatives |
 | ext/compat/modules/aptpkg.py | 3432 | Compat · execution interface | modules.debian_ip, modules.dpkg_lowpkg, modules.pkg_resource +2 |
 | ext/compat/modules/archive.py | 1387 | Compat · execution interface | modules.chocolatey, states.archive |
 | ext/compat/modules/chocolatey.py | 1386 | Compat · execution interface | states.chocolatey |
-| ext/compat/modules/cmdmod.py | 5228 | Compat · execution interface | executors.sudo, grains.core, grains.disks +59 |
-| ext/compat/modules/cron.py | 896 | Compat · execution interface | states.cron |
+| ext/compat/modules/cmdmod.py | 5200 | Compat · execution interface | executors.sudo, grains.core, grains.disks +59 |
+| ext/compat/modules/cron.py | 853 | Compat · execution interface | states.cron |
 | ext/compat/modules/debconfmod.py | 197 | Compat · execution interface | modules.aptpkg, states.debconfmod |
 | ext/compat/modules/debian_ip.py | 2089 | Compat · execution interface | states.network |
-| ext/compat/modules/debian_service.py | 307 | Compat · execution interface | modules.debian_ip, modules.minion, modules.saltutil +4 |
+| ext/compat/modules/debian_service.py | 302 | Compat · execution interface | modules.debian_ip, modules.minion, modules.saltutil +4 |
 | ext/compat/modules/dig.py | 358 | Compat · execution interface | loader dig |
-| ext/compat/modules/disk.py | 1092 | Compat · execution interface | modules.mount, states.mount |
+| ext/compat/modules/disk.py | 106 | Compat · execution interface | modules.mount, states.mount |
 | ext/compat/modules/dpkg_lowpkg.py | 442 | Compat · execution interface | modules.aptpkg, states.pkg |
 | ext/compat/modules/environ.py | 299 | Compat · execution interface | minion, modules.chocolatey, modules.gpg |
-| ext/compat/modules/file.py | 8447 | Compat · execution interface | grains.core, modules.chocolatey, modules.cmdmod +23 |
+| ext/compat/modules/file.py | 8441 | Compat · execution interface | grains.core, modules.chocolatey, modules.cmdmod +23 |
 | ext/compat/modules/git.py | 3982 | Compat · execution interface | states.git |
 | ext/compat/modules/gpg.py | 1834 | Compat · execution interface | loader gpg |
-| ext/compat/modules/groupadd.py | 476 | Compat · execution interface | states.group, states.user |
+| ext/compat/modules/groupadd.py | 404 | Compat · execution interface | states.group, states.user |
 | ext/compat/modules/hosts.py | 378 | Compat · execution interface | states.host |
 | ext/compat/modules/http.py | 187 | Compat · execution interface | loader http |
 | ext/compat/modules/ini_manage.py | 739 | Compat · execution interface | states.ini_manage |
-| ext/compat/modules/kmod.py | 308 | Compat · execution interface | modules.debian_ip, states.kmod |
+| ext/compat/modules/kmod.py | 301 | Compat · execution interface | modules.debian_ip, states.kmod |
 | ext/compat/modules/linux_acl.py | 273 | Compat · execution interface | loader acl |
-| ext/compat/modules/linux_ip.py | 202 | Compat · execution interface | states.network |
+| ext/compat/modules/linux_ip.py | 202 | Removed · execution interface | states.network |
 | ext/compat/modules/linux_lvm.py | 729 | Compat · execution interface | states.lvm |
-| ext/compat/modules/linux_service.py | 213 | Compat · execution interface | loader linux_service |
-| ext/compat/modules/linux_shadow.py | 558 | Compat · execution interface | states.user |
+| ext/compat/modules/linux_service.py | 213 | Removed · execution interface | loader linux_service |
+| ext/compat/modules/linux_shadow.py | 553 | Compat · execution interface | states.user |
 | ext/compat/modules/linux_sysctl.py | 256 | Compat · execution interface | states.sysctl |
-| ext/compat/modules/localemod.py | 415 | Compat · execution interface | states.locale |
+| ext/compat/modules/localemod.py | 356 | Compat · execution interface | states.locale |
 | ext/compat/modules/mac_brew_pkg.py | 1099 | Compat · execution interface | modules.debian_ip, modules.dpkg_lowpkg, modules.pkg_resource +3 |
 | ext/compat/modules/mod_random.py | 307 | Compat · execution interface | loader random |
-| ext/compat/modules/mount.py | 2081 | Compat · execution interface | modules.cmdmod, modules.disk, states.mount |
-| ext/compat/modules/network.py | 1207 | Compat · execution interface | grains.core, modules.debian_ip, modules.system +1 |
+| ext/compat/modules/mount.py | 1130 | Compat · execution interface | modules.cmdmod, modules.disk, states.mount |
+| ext/compat/modules/network.py | 1075 | Compat · execution interface | grains.core, modules.debian_ip, modules.system +1 |
 | ext/compat/modules/parted_partition.py | 828 | Compat · execution interface | loader partition |
 | ext/compat/modules/pip.py | 1898 | Compat · execution interface | states.pip_state |
 | ext/compat/modules/pkg_resource.py | 426 | Compat · execution interface | modules.aptpkg, modules.mac_brew_pkg, modules.win_pkg +1 |
@@ -116,16 +127,16 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | ext/compat/modules/python.py | 411 | Compat · execution interface | loader python |
 | ext/compat/modules/reg.py | 610 | Compat · execution interface | loader reg |
 | ext/compat/modules/selinux.py | 233 | Compat · execution interface | modules.file, utils.files |
-| ext/compat/modules/smbios.py | 339 | Compat · execution interface | grains.core |
-| ext/compat/modules/ssh.py | 1425 | Compat · execution interface | states.ssh_auth |
-| ext/compat/modules/status.py | 178 | Compat · execution interface | modules.debian_service, modules.linux_service, modules.upstart_service +1 |
+| ext/compat/modules/smbios.py | 339 | Removed · execution interface | grains.core |
+| ext/compat/modules/ssh.py | 1419 | Compat · execution interface | states.ssh_auth |
+| ext/compat/modules/status.py | 172 | Compat · execution interface | modules.debian_service, modules.linux_service, modules.upstart_service +1 |
 | ext/compat/modules/sysfs.py | 256 | Compat · execution interface | states.sysfs |
-| ext/compat/modules/system.py | 713 | Compat · execution interface | modules.win_pkg, states.win_system |
+| ext/compat/modules/system.py | 258 | Compat · execution interface | modules.win_pkg, states.win_system |
 | ext/compat/modules/systemd_service.py | 1523 | Compat · execution interface | modules.debian_ip, modules.minion, modules.saltutil +4 |
 | ext/compat/modules/temp.py | 44 | Compat · execution interface | modules.gpg |
-| ext/compat/modules/timezone.py | 598 | Compat · execution interface | states.timezone |
+| ext/compat/modules/timezone.py | 315 | Compat · execution interface | states.timezone |
 | ext/compat/modules/upstart_service.py | 609 | Compat · execution interface | modules.debian_ip, modules.minion, modules.saltutil +4 |
-| ext/compat/modules/useradd.py | 968 | Compat · execution interface | modules.archive, modules.cmdmod, modules.gpg +6 |
+| ext/compat/modules/useradd.py | 854 | Compat · execution interface | modules.archive, modules.cmdmod, modules.gpg +6 |
 | ext/compat/modules/win_dism.py | 890 | Compat · execution interface | states.win_dism |
 | ext/compat/modules/win_dsc.py | 885 | Compat · execution interface | loader dsc |
 | ext/compat/modules/win_dsc_resource.py | 306 | Compat · execution interface | states.win_dsc_resource |
@@ -145,10 +156,10 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | ext/compat/modules/winrepo.py | 207 | Compat · execution interface | loader winrepo |
 | ext/compat/modules/xfs.py | 576 | Compat · execution interface | loader xfs |
 | ext/compat/states/__init__.py | 0 | Compat · state adapters | package |
-| ext/compat/states/archive.py | 1899 | Compat · state adapters | loader archive |
+| ext/compat/states/archive.py | 1897 | Compat · state adapters | loader archive |
 | ext/compat/states/chocolatey.py | 697 | Compat · state adapters | loader chocolatey |
 | ext/compat/states/cmd.py | 1372 | Compat · state adapters | loader cmd |
-| ext/compat/states/cron.py | 768 | Compat · state adapters | loader cron |
+| ext/compat/states/cron.py | 759 | Compat · state adapters | loader cron |
 | ext/compat/states/debconfmod.py | 220 | Compat · state adapters | loader debconf |
 | ext/compat/states/file.py | 8447 | Compat · state adapters | states.archive |
 | ext/compat/states/git.py | 2174 | Compat · state adapters | loader git |
@@ -159,18 +170,18 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | ext/compat/states/kmod.py | 267 | Compat · state adapters | loader kmod |
 | ext/compat/states/locale.py | 89 | Compat · state adapters | loader locale |
 | ext/compat/states/lvm.py | 429 | Compat · state adapters | loader lvm |
-| ext/compat/states/mount.py | 1450 | Compat · state adapters | loader mount |
-| ext/compat/states/network.py | 857 | Compat · state adapters | loader network |
+| ext/compat/states/mount.py | 1366 | Compat · state adapters | loader mount |
+| ext/compat/states/network.py | 741 | Compat · state adapters | loader network |
 | ext/compat/states/pip_state.py | 1315 | Compat · state adapters | loader pip |
-| ext/compat/states/pkg.py | 4142 | Compat · state adapters | loader pkg |
-| ext/compat/states/pkgrepo.py | 815 | Compat · state adapters | loader pkgrepo |
+| ext/compat/states/pkg.py | 3721 | Compat · state adapters | loader pkg |
+| ext/compat/states/pkgrepo.py | 610 | Compat · state adapters | loader pkgrepo |
 | ext/compat/states/reg.py | 602 | Compat · state adapters | loader reg |
 | ext/compat/states/service.py | 1139 | Compat · state adapters | loader service |
 | ext/compat/states/ssh_auth.py | 603 | Compat · state adapters | loader ssh_auth |
 | ext/compat/states/sysctl.py | 117 | Compat · state adapters | loader sysctl |
 | ext/compat/states/sysfs.py | 73 | Compat · state adapters | loader sysfs |
 | ext/compat/states/timezone.py | 133 | Compat · state adapters | loader timezone |
-| ext/compat/states/user.py | 1296 | Compat · state adapters | loader user |
+| ext/compat/states/user.py | 1272 | Compat · state adapters | loader user |
 | ext/compat/states/win_dism.py | 618 | Compat · state adapters | loader dism |
 | ext/compat/states/win_dsc_resource.py | 204 | Compat · state adapters | loader dsc_resource |
 | ext/compat/states/win_system.py | 493 | Compat · state adapters | loader system |
@@ -189,7 +200,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | ext/compat/utils/win_dotnet.py | 152 | Compat · provider helper | modules.chocolatey |
 | ext/compat/utils/win_functions.py | 509 | Compat · provider helper | minion, modules.cmdmod, modules.environ +10 |
 | ext/compat/utils/win_network.py | 545 | Compat · provider helper | utils.network |
-| ext/compat/utils/win_osinfo.py | 108 | Compat · provider helper | grains.core |
+| ext/compat/utils/win_osinfo.py | 108 | Removed · provider helper | grains.core |
 | ext/compat/utils/win_pdh.py | 454 | Compat · provider helper | modules.win_status |
 | ext/compat/utils/win_pwsh.py | 364 | Compat · provider helper | modules.win_dsc_resource, modules.win_network, modules.win_wua |
 | ext/compat/utils/win_reg.py | 1022 | Compat · provider helper | grains.core, modules.cmdmod, modules.environ +11 |
@@ -210,12 +221,12 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | fileserver/__init__.py | 910 | Core · local roots | daemons.masterapi, fileclient, fileserver.roots +4 |
 | fileserver/roots.py | 496 | Core · local roots | loader roots |
 | grains/__init__.py | 8 | Core · platform discovery | package |
-| grains/minion_process.py | 63 | Core · platform discovery | loader minion_process |
-| grains/opts.py | 15 | Core · platform discovery | loader opts |
-| grains/package.py | 26 | Core · platform discovery | loader package |
-| grains/truststore.py | 44 | Core · platform discovery | loader truststore |
+| grains/minion_process.py | 9 | Core · platform discovery | loader minion_process |
+| grains/opts.py | 15 | Removed · platform discovery | loader opts |
+| grains/package.py | 26 | Removed · platform discovery | loader package |
+| grains/truststore.py | 44 | Removed · platform discovery | loader truststore |
 | key.py | 1447 | Core · engine | cli.key, daemons.masterapi, master +3 |
-| loader/__init__.py | 1616 | Core · extension discovery | _logging.impl, auth, cache +29 |
+| loader/__init__.py | 1593 | Core · extension discovery | _logging.impl, auth, cache +29 |
 | loader/context.py | 194 | Core · extension discovery | cli.caller, loader, loader.dunder +8 |
 | loader/dunder.py | 14 | Core · extension discovery | modules.cp, utils.templates |
 | loader/lazy.py | 1742 | Core · extension discovery | minion |
@@ -242,7 +253,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | matchers/range_match.py | 31 | Removed · target evaluation | loader range_match |
 | matchers/resource_match.py | 119 | Core · target evaluation | loader resource_match |
 | metaproxy/__init__.py | 3 | Removed · engine | package |
-| minion.py | 5694 | Core · engine | cli.caller, cli.daemons, client +13 |
+| minion.py | 5670 | Core · engine | cli.caller, cli.daemons, client +13 |
 | modules/__init__.py | 8 | Core · execution interface | utils.files |
 | modules/config.py | 533 | Core · execution interface | modules.aptpkg, modules.cmdmod, modules.dpkg_lowpkg +13 |
 | modules/cp.py | 1086 | Core · execution interface | modules.aptpkg, modules.archive, modules.chocolatey +18 |
@@ -258,7 +269,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | modules/pillar.py | 882 | Core · execution interface | modules.gpg, states.file |
 | modules/publish.py | 343 | Core · execution interface | modules.schedule |
 | modules/salt_version.py | 176 | Core · execution interface | loader salt_version |
-| modules/saltutil.py | 2039 | Core · execution interface | modules.grains, modules.state, states.network +2 |
+| modules/saltutil.py | 1914 | Core · execution interface | modules.grains, modules.state, states.network +2 |
 | modules/schedule.py | 1575 | Core · execution interface | loader schedule |
 | modules/sdb.py | 90 | Removed · execution interface | loader sdb |
 | modules/slsutil.py | 605 | Core · execution interface | loader slsutil |
@@ -286,12 +297,12 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | renderers/__init__.py | 3 | Core · template pipeline | package |
 | renderers/jinja.py | 82 | Core · template pipeline | loader jinja |
 | renderers/json.py | 24 | Core · template pipeline | loader json |
-| renderers/py.py | 167 | Core · template pipeline | loader py |
+| renderers/py.py | 148 | Core · template pipeline | loader py |
 | renderers/yaml.py | 87 | Core · template pipeline | loader yaml |
 | resources/__init__.py | 3 | Core · resource plugins | package |
 | returners/__init__.py | 214 | Core · local results | runners.jobs |
 | returners/local.py | 25 | Core · local results | loader local |
-| returners/local_cache.py | 716 | Core · local results | loader local_cache |
+| returners/local_cache.py | 673 | Core · local results | loader local_cache |
 | returners/salt_cache.py | 394 | Removed · local results | loader salt_cache |
 | runner.py | 722 | Core · engine | cli.run, daemons.masterapi, master +3 |
 | runners/__init__.py | 3 | Core · master administration | package |
@@ -307,7 +318,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | runners/saltutil.py | 591 | Core · master administration | loader saltutil |
 | runners/state.py | 451 | Core · master administration | modules.state |
 | runners/winrepo.py | 165 | Core · master administration | modules.winrepo |
-| scripts.py | 461 | Core · engine | entry point |
+| scripts.py | 465 | Core · engine | entry point |
 | sdb/__init__.py | 3 | Removed · engine | package |
 | sdb/env.py | 85 | Removed · engine | entry point |
 | serializers/__init__.py | 25 | Core · wire or file formats | serializers.json, serializers.msgpack, serializers.yaml +2 |
@@ -317,13 +328,13 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | serializers/tomlmod.py | 70 | Removed · wire or file formats | loader toml |
 | serializers/yaml.py | 133 | Core · wire or file formats | loader yaml |
 | serializers/yamlex.py | 424 | Core · wire or file formats | utils.dictupdate |
-| state.py | 4949 | Core · engine | daemons.masterapi, master, modules.saltutil +6 |
+| state.py | 4934 | Core · engine | daemons.masterapi, master, modules.saltutil +6 |
 | states/__init__.py | 8 | Core · state adapters | package |
 | states/module.py | 726 | Core · state adapters | loader module |
 | states/saltmod.py | 1149 | Core · state adapters | loader salt |
 | states/saltutil.py | 295 | Core · state adapters | loader saltutil |
 | states/test.py | 139 | Core · state adapters | loader test |
-| syspaths.py | 245 | Core · engine | cache, client, config +17 |
+| syspaths.py | 183 | Core · engine | cache, client, config +17 |
 | template.py | 244 | Core · engine | loader, minion, modules.slsutil +5 |
 | templates/__init__.py | 3 | Core · provider assets | package |
 | tokens/__init__.py | 16 | Removed · external auth sessions | package |
@@ -351,7 +362,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | utils/client_event.py | 990 | Core · shared helper | client, master, runner |
 | utils/color.py | 89 | Core · shared helper | output.highstate, output.key, output.nested +1 |
 | utils/compat.py | 73 | Core · shared helper | modules.grains |
-| utils/configparser.py | 274 | Core · shared helper | utils.gitfs |
+| utils/configparser.py | 274 | Moved · provider helper | utils.gitfs |
 | utils/context.py | 251 | Core · shared helper | loader, loader.lazy, minion +1 |
 | utils/crypt.py | 144 | Core · shared helper | crypt, key, modules.pillar +5 |
 | utils/ctx.py | 30 | Core · shared helper | _logging.impl, master, minion |
@@ -367,15 +378,15 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | utils/dictdiffer.py | 562 | Core · shared helper | minion, states.file |
 | utils/dicttrim.py | 109 | Core · shared helper | utils.event |
 | utils/dictupdate.py | 327 | Core · shared helper | config, daemons.masterapi, loader +12 |
-| utils/dns.py | 1245 | Core · shared helper | grains.core, modules.debian_ip |
+| utils/dns.py | 1245 | Moved · provider helper | grains.core, modules.debian_ip |
 | utils/doc.py | 76 | Core · shared helper | client.mixins, modules.sysmod |
 | utils/entrypoints.py | 63 | Core · shared helper | loader, version |
 | utils/environment.py | 74 | Core · shared helper | modules.aptpkg |
 | utils/error.py | 54 | Core · shared helper | client, client.mixins, minion +3 |
 | utils/event.py | 1437 | Core · shared helper | channel.client, channel.server, cli.batch_async +30 |
-| utils/extmods.py | 164 | Core · shared helper | minion, modules.saltutil, runners.saltutil |
+| utils/extmods.py | 156 | Core · shared helper | minion, modules.saltutil, runners.saltutil |
 | utils/filebuffer.py | 109 | Core · shared helper | modules.file, utils.find |
-| utils/files.py | 1113 | Core · shared helper | _logging.impl, auth, cache.localfs +115 |
+| utils/files.py | 1104 | Core · shared helper | _logging.impl, auth, cache.localfs +115 |
 | utils/find.py | 744 | Core · shared helper | modules.file |
 | utils/functools.py | 212 | Core · shared helper | modules.aptpkg, modules.cp, modules.cron +19 |
 | utils/grain_target_cache.py | 292 | Removed · shared helper | utils.minions, utils.mmap_trie_index |
@@ -403,7 +414,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | utils/mmap_cache.py | 2480 | Removed · shared helper | cache.mmap_cache, cache.mmap_key, utils.mmap_trie_index +1 |
 | utils/mmap_trie_index.py | 1652 | Removed · shared helper | utils.minions |
 | utils/msgpack.py | 154 | Core · shared helper | modules.state, payload, returners.local_cache +7 |
-| utils/network.py | 2189 | Core · shared helper | auth, cli.daemons, client +22 |
+| utils/network.py | 2103 | Core · shared helper | auth, cli.daemons, client +22 |
 | utils/optsdict.py | 1300 | Core · shared helper | config, loader.lazy, minion +3 |
 | utils/ostruststore.py | 132 | Core · shared helper | cli.daemons, grains.truststore |
 | utils/package.py | 32 | Core · shared helper | auth.pam, grains.package, modules.pip +1 |
@@ -412,7 +423,7 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | utils/pkg/__init__.py | 135 | Moved · shared helper | modules.aptpkg, modules.cmdmod, modules.mac_brew_pkg +2 |
 | utils/pkg/deb.py | 836 | Moved · shared helper | modules.aptpkg, states.pkgrepo |
 | utils/pkg/win.py | 1473 | Removed · shared helper | loader win |
-| utils/platform.py | 277 | Core · shared helper | channel.server, cli.cp, client +103 |
+| utils/platform.py | 199 | Core · shared helper | channel.server, cli.cp, client +103 |
 | utils/process.py | 1337 | Core · shared helper | cli.daemons, client.mixins, master +16 |
 | utils/profile.py | 103 | Core · shared helper | cli.caller, cli.run |
 | utils/pycrypto.py | 145 | Core · shared helper | modules.linux_shadow, modules.mod_random |
@@ -420,13 +431,13 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | utils/resource_registry.py | 140 | Core · shared helper | master, utils.minions |
 | utils/resource_warnings.py | 53 | Core · shared helper | minion, runner, transport.tcp +3 |
 | utils/resources.py | 118 | Core · shared helper | client, matchers.resource_match, minion +1 |
-| utils/rsax931.py | 268 | Core · shared helper | crypt |
+| utils/rsax931.py | 243 | Core · shared helper | crypt |
 | utils/sanitizers.py | 97 | Core · shared helper | template, wheel.key |
 | utils/schedule.py | 1987 | Core · shared helper | master, minion |
 | utils/schema.py | 1572 | Removed · shared helper | config.schemas.common, config.schemas.esxcluster, config.schemas.esxdatacenter +6 |
 | utils/sdb.py | 146 | Removed · shared helper | config, crypt, key +3 |
 | utils/secret.py | 337 | Core · shared helper | modules.pillar, output, pillar +3 |
-| utils/state.py | 473 | Core · shared helper | client.mixins, minion, modules.state +3 |
+| utils/state.py | 471 | Core · shared helper | client.mixins, minion, modules.state +3 |
 | utils/stringio.py | 20 | Core · shared helper | modules.slsutil, template |
 | utils/stringutils.py | 676 | Core · shared helper | acl, cache.localfs_key, channel.client +93 |
 | utils/tarfileutil.py | 67 | Core · shared helper | modules.state, states.archive |
@@ -462,3 +473,5 @@ The package marker, Debian network templates and Git SSH wrappers are data.
 | wheel/key.py | 854 | Core · master administration | loader key |
 | wheel/minions.py | 21 | Core · master administration | loader minions |
 | wheel/pillar_roots.py | 115 | Core · master administration | loader pillar_roots |
+| ext/compat/utils/configparser.py | 274 | Compat · provider helper | utils.gitfs |
+| ext/compat/utils/dns.py | 110 | Compat · provider helper | grains.core, modules.debian_ip |

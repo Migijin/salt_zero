@@ -220,10 +220,6 @@ def _fulfills_version_spec(versions, oper, desired_version, ignore_epoch=None):
     otherwise returns False
     """
     cmp_func = __salt__.get("pkg.version_cmp")
-    # stripping "with_origin" dict wrapper
-    if salt.utils.platform.is_freebsd():
-        if isinstance(versions, dict) and "version" in versions:
-            versions = versions["version"]
     for ver in versions:
         if (
             oper == "==" and fnmatch.fnmatch(ver, desired_version)
@@ -384,42 +380,6 @@ def _find_download_targets(
     return targets
 
 
-def _find_advisory_targets(name=None, advisory_ids=None, **kwargs):
-    """
-    Inspect the arguments to pkg.patch_installed and discover what advisory
-    patches need to be installed. Return a dict of advisory patches to install.
-    """
-    cur_patches = __salt__["pkg.list_installed_patches"](**kwargs)
-    if advisory_ids:
-        to_download = advisory_ids
-    else:
-        to_download = [name]
-        if cur_patches.get(name, {}):
-            # Advisory patch already installed, no need to install it again
-            return {
-                "name": name,
-                "changes": {},
-                "result": True,
-                "comment": f"Advisory patch {name} is already installed",
-            }
-
-    # Find out which advisory patches will be targeted in the call to pkg.install
-    targets = []
-    for patch_name in to_download:
-        cver = cur_patches.get(patch_name, {})
-        # Advisory patch not yet installed, so add to targets
-        if not cver:
-            targets.append(patch_name)
-            continue
-
-    if not targets:
-        # All specified packages are already downloaded
-        msg = "All specified advisory patches are already installed"
-        return {"name": name, "changes": {}, "result": True, "comment": msg}
-
-    return targets
-
-
 def _find_remove_targets(
     name=None, version=None, pkgs=None, normalize=True, ignore_epoch=None, **kwargs
 ):
@@ -427,8 +387,6 @@ def _find_remove_targets(
     Inspect the arguments to pkg.removed and discover what packages need to
     be removed. Return a dict of packages to remove.
     """
-    if __grains__["os"] == "FreeBSD":
-        kwargs["with_origin"] = True
     cur_pkgs = __salt__["pkg.list_pkgs"](versions_as_list=True, **kwargs)
     if pkgs:
         # pylint: disable=not-callable
@@ -453,13 +411,8 @@ def _find_remove_targets(
     targets = []
     problems = []
     for pkgname, pkgver in to_remove.items():
-        # FreeBSD pkg supports `openjdk` and `java/openjdk7` package names
-        origin = bool(re.search("/", pkgname))
 
-        if __grains__["os"] == "FreeBSD" and origin:
-            cver = [k for k, v in cur_pkgs.items() if v["origin"] == pkgname]
-        else:
-            cver = cur_pkgs.get(pkgname, [])
+        cver = cur_pkgs.get(pkgname, [])
 
         # Package not installed, no need to remove
         if not cver:
@@ -554,8 +507,6 @@ def _find_install_targets(
     else:
         verify_options = []
 
-    if __grains__["os"] == "FreeBSD":
-        kwargs["with_origin"] = True
 
     if salt.utils.platform.is_windows():
         # Windows requires a refresh to establish a pkg db if refresh=True, so
@@ -630,13 +581,8 @@ def _find_install_targets(
 
         to_unpurge = _find_unpurge_targets(desired, **kwargs)
 
-        # FreeBSD pkg supports `openjdk` and `java/openjdk7` package names
-        origin = bool(re.search("/", name))
 
-        if __grains__["os"] == "FreeBSD" and origin:
-            cver = [k for k, v in cur_pkgs.items() if v["origin"] == name]
-        else:
-            cver = cur_pkgs.get(name, [])
+        cver = cur_pkgs.get(name, [])
 
         if name not in to_unpurge:
             if version and version in cver and not reinstall and not pkg_verify:
@@ -742,24 +688,19 @@ def _find_install_targets(
     failed_verify = False
     for package_name, version_string in desired.items():
 
-        # FreeBSD pkg supports `openjdk` and `java/openjdk7` package names
-        origin = bool(re.search("/", package_name))
 
-        if __grains__["os"] == "FreeBSD" and origin:
-            cver = [k for k, v in cur_pkgs.items() if v["origin"] == package_name]
-        else:
-            cver = cur_pkgs.get(package_name, [])
-            if not cver and "pkg.normalize_name" in __salt__:
-                # Providers such as yum/dnf strip a redundant architecture from
-                # package names (e.g. ``foo.x86_64`` -> ``foo``), so pkg.list_pkgs
-                # is keyed by the normalized name while an arch-qualified name from
-                # the SLS is not. Fall back to the normalized name so an already
-                # installed, arch-qualified package is not mistaken for a missing
-                # one. Multiarch names (e.g. ``foo:amd64`` on apt) normalize to
-                # themselves and are unaffected. See #69604.
-                normalized_name = __salt__["pkg.normalize_name"](package_name)
-                if normalized_name != package_name:
-                    cver = cur_pkgs.get(normalized_name, [])
+        cver = cur_pkgs.get(package_name, [])
+        if not cver and "pkg.normalize_name" in __salt__:
+            # Providers such as yum/dnf strip a redundant architecture from
+            # package names (e.g. ``foo.x86_64`` -> ``foo``), so pkg.list_pkgs
+            # is keyed by the normalized name while an arch-qualified name from
+            # the SLS is not. Fall back to the normalized name so an already
+            # installed, arch-qualified package is not mistaken for a missing
+            # one. Multiarch names (e.g. ``foo:amd64`` on apt) normalize to
+            # themselves and are unaffected. See #69604.
+            normalized_name = __salt__["pkg.normalize_name"](package_name)
+            if normalized_name != package_name:
+                cver = cur_pkgs.get(normalized_name, [])
 
         if resolve_capabilities and not cver and package_name in cur_prov:
             cver = cur_pkgs.get(cur_prov.get(package_name)[0], [])
@@ -910,17 +851,12 @@ def _verify_install(desired, new_pkgs, ignore_epoch=None, new_caps=None):
     if not new_caps:
         new_caps = dict()
     for pkgname, pkgver in desired.items():
-        # FreeBSD pkg supports `openjdk` and `java/openjdk7` package names.
         # Homebrew for Mac OSX does something similar with tap names
         # prefixing package names, separated with a slash.
         has_origin = "/" in pkgname
 
-        if __grains__["os"] == "FreeBSD" and has_origin:
-            cver = [k for k, v in new_pkgs.items() if v["origin"] == pkgname]
-        elif __grains__["os"] == "MacOS" and has_origin:
+        if __grains__["os"] == "MacOS" and has_origin:
             cver = new_pkgs.get(pkgname, new_pkgs.get(pkgname.split("/")[-1]))
-        elif __grains__["os"] == "OpenBSD":
-            cver = new_pkgs.get(pkgname.split("%")[0])
         else:
             lookup_name = pkgname.split("=")[0]
             cver = new_pkgs.get(lookup_name)
@@ -931,15 +867,6 @@ def _verify_install(desired, new_pkgs, ignore_epoch=None, new_caps=None):
             if not cver and lookup_name in new_caps:
                 cver = new_pkgs.get(new_caps.get(lookup_name)[0])
 
-        # On FreeBSD with with_origin=True, a non-origin pkg lookup returns a
-        # dict {"origin": "...", "version": [...]} instead of a version list.
-        # Extract the version list so version-string comparison works correctly.
-        if (
-            __grains__["os"] == "FreeBSD"
-            and isinstance(cver, dict)
-            and "version" in cver
-        ):
-            cver = cver["version"]
 
         if not cver:
             failed.append(pkgname)
@@ -1214,12 +1141,7 @@ def installed(
 
         **WILDCARD VERSIONS**
 
-        As of the 2017.7.0 release, this state now supports wildcards in
-        package versions for SUSE SLES/Leap/Tumbleweed, Debian/Ubuntu,
-        RHEL/CentOS, Arch Linux, and their derivatives. Using wildcards can be
-        useful for packages where the release name is built into the version in
-        some way, such as for RHEL/CentOS which typically has version numbers
-        like ``1.2.34-5.el7``. An example of the usage for this would be:
+        Debian package versions support wildcards.
 
         .. code-block:: yaml
 
@@ -1390,9 +1312,9 @@ def installed(
 
         .. code-block:: yaml
 
-            httpd:
+            apache2:
               pkg.installed:
-                - version: 2.2.15-30.el6.centos
+                - version: 2.4.62-1
                 - pkg_verify: True
 
         .. code-block:: yaml
@@ -2065,8 +1987,6 @@ def installed(
         ]
         failed = [x for x in targets if x not in modified]
     else:
-        if __grains__["os"] == "FreeBSD":
-            kwargs["with_origin"] = True
         new_pkgs = __salt__["pkg.list_pkgs"](versions_as_list=True, **kwargs)
         if (
             kwargs.get("resolve_capabilities", False)
@@ -2420,137 +2340,6 @@ def downloaded(
     return ret
 
 
-def patch_installed(name, advisory_ids=None, downloadonly=None, **kwargs):
-    """
-    .. versionadded:: 2017.7.0
-
-    Ensure that packages related to certain advisory ids are installed.
-
-    .. note::
-        Any argument which is either a) not explicitly defined for this state,
-        or b) not a global state argument like ``saltenv``, or
-        ``reload_modules``, will be passed through to the call to
-        ``pkg.install`` to install the patch(es).
-
-        To see what is supported, check :ref:`this page <virtual-pkg>` to find
-        the documentation for your platform's ``pkg`` module, then look at the
-        documentation for the ``install`` function.
-
-        Any argument that is passed through to the ``install`` function, which
-        is not defined for that function, will be silently ignored.
-
-    Currently supported for the following pkg providers:
-    :mod:`yum <salt.modules.yumpkg>` and :mod:`zypper <salt.modules.zypperpkg>`
-
-    CLI Example:
-
-    .. code-block:: yaml
-
-        issue-foo-fixed:
-          pkg.patch_installed:
-            - advisory_ids:
-              - SUSE-SLE-SERVER-12-SP2-2017-185
-              - SUSE-SLE-SERVER-12-SP2-2017-150
-              - SUSE-SLE-SERVER-12-SP2-2017-120
-    """
-    ret = {"name": name, "changes": {}, "result": None, "comment": ""}
-
-    if "pkg.list_patches" not in __salt__:
-        ret["result"] = False
-        ret["comment"] = (
-            "The pkg.patch_installed state is not available on this platform"
-        )
-        return ret
-
-    if isinstance(advisory_ids, list) and len(advisory_ids) == 0:
-        ret["result"] = True
-        ret["comment"] = "No advisory ids provided"
-        return ret
-
-    # Only downloading not yet downloaded packages
-    targets = _find_advisory_targets(name, advisory_ids, **kwargs)
-    if isinstance(targets, dict) and "result" in targets:
-        return targets
-    elif not isinstance(targets, list):
-        ret["result"] = False
-        ret["comment"] = f"An error was encountered while checking targets: {targets}"
-        return ret
-
-    if __opts__["test"]:
-        summary = ", ".join(targets)
-        ret["comment"] = (
-            f"The following advisory patches would be downloaded: {summary}"
-        )
-        return ret
-
-    try:
-        pkg_ret = __salt__["pkg.install"](
-            name=name, advisory_ids=advisory_ids, downloadonly=downloadonly, **kwargs
-        )
-        ret["result"] = True
-        ret["changes"].update(pkg_ret)
-    except CommandExecutionError as exc:
-        ret = {"name": name, "result": False}
-        if exc.info:
-            # Get information for state return from the exception.
-            ret["changes"] = exc.info.get("changes", {})
-            ret["comment"] = exc.strerror_without_changes
-        else:
-            ret["changes"] = {}
-            ret["comment"] = (
-                f"An error was encountered while downloading package(s): {exc}"
-            )
-        return ret
-
-    if not ret["changes"] and not ret["comment"]:
-        status = "downloaded" if downloadonly else "installed"
-        ret["result"] = True
-        ret["comment"] = (
-            f"Advisory patch is not needed or related packages are already {status}"
-        )
-
-    return ret
-
-
-def patch_downloaded(name, advisory_ids=None, **kwargs):
-    """
-    .. versionadded:: 2017.7.0
-
-    Ensure that packages related to certain advisory ids are downloaded.
-
-    Currently supported for the following pkg providers:
-    :mod:`yum <salt.modules.yumpkg>` and :mod:`zypper <salt.modules.zypperpkg>`
-
-    CLI Example:
-
-    .. code-block:: yaml
-
-        preparing-to-fix-issues:
-          pkg.patch_downloaded:
-            - advisory_ids:
-              - SUSE-SLE-SERVER-12-SP2-2017-185
-              - SUSE-SLE-SERVER-12-SP2-2017-150
-              - SUSE-SLE-SERVER-12-SP2-2017-120
-    """
-    if "pkg.list_patches" not in __salt__:
-        return {
-            "name": name,
-            "result": False,
-            "changes": {},
-            "comment": (
-                "The pkg.patch_downloaded state is not available on this platform"
-            ),
-        }
-
-    # It doesn't make sense here to received 'downloadonly' as kwargs
-    # as we're explicitly passing 'downloadonly=True' to execution module.
-    if "downloadonly" in kwargs:
-        del kwargs["downloadonly"]
-    return patch_installed(
-        name=name, advisory_ids=advisory_ids, downloadonly=True, **kwargs
-    )
-
-
 def latest(
     name,
     refresh=None,
@@ -2653,7 +2442,6 @@ def latest(
 
     Multiple Package Installation Options:
 
-    (Not yet supported for: FreeBSD, OpenBSD, MacOS, and Solaris pkgutil)
 
     pkgs
         A list of packages to maintain at the latest available version.
@@ -3044,7 +2832,7 @@ def _uninstall(
     new = __salt__["pkg.list_pkgs"](versions_as_list=True, **list_pkgs_kwargs)
     failed = []
     for param in pkg_params:
-        if __grains__["os_family"] in ["Suse", "RedHat", "Windows"]:
+        if __grains__['os_family'] == 'Windows':
             # Check if the package version set to be removed is actually removed:
             if param in new and not pkg_params[param]:
                 failed.append(param)
@@ -3312,9 +3100,6 @@ def uptodate(name, refresh=False, pkgs=None, **kwargs):
         return ret
 
     # emerge --update doesn't appear to support repo notation
-    if "fromrepo" in kwargs and __grains__["os"] == "Gentoo":
-        ret["comment"] = "'fromrepo' argument not supported on this platform"
-        return ret
 
     if isinstance(refresh, bool):
         pkgs, refresh = _resolve_capabilities(pkgs, refresh=refresh, **kwargs)
@@ -3377,212 +3162,6 @@ def uptodate(name, refresh=False, pkgs=None, **kwargs):
         ret["comment"] = "Upgrade ran successfully"
         ret["result"] = True
 
-    return ret
-
-
-def group_installed(name, skip=None, include=None, **kwargs):
-    """
-    .. versionadded:: 2015.8.0
-
-    .. versionchanged:: 2016.11.0
-        Added support in :mod:`pacman <salt.modules.pacman>`
-
-    .. versionchanged:: 3006.2
-        For RPM-based systems, support for ``fromrepo``, ``enablerepo``, and
-        ``disablerepo`` (as used in :py:func:`pkg.install
-        <salt.modules.yumpkg.install>`) has been added. This allows one to, for
-        example, use ``enablerepo`` to perform a group install from a repo that
-        is otherwise disabled.
-
-    Ensure that an entire package group is installed. This state is currently
-    only supported for the :mod:`yum <salt.modules.yumpkg>` and :mod:`pacman
-    <salt.modules.pacman>` package managers.
-
-    skip
-        Packages that would normally be installed by the package group
-        ("default" packages), which should not be installed.
-
-        .. code-block:: yaml
-
-            Load Balancer:
-              pkg.group_installed:
-                - skip:
-                  - piranha
-
-    include
-        Packages which are included in a group, which would not normally be
-        installed by a ``yum groupinstall`` ("optional" packages). Note that
-        this will not enforce group membership; if you include packages which
-        are not members of the specified groups, they will still be installed.
-
-        .. code-block:: yaml
-
-            Load Balancer:
-              pkg.group_installed:
-                - include:
-                  - haproxy
-
-        .. versionchanged:: 2016.3.0
-            This option can no longer be passed as a comma-separated list, it
-            must now be passed as a list (as shown in the above example).
-
-    .. note::
-        The below options are only supported on RPM-based systems
-
-    fromrepo
-        Restrict ``yum groupinfo`` to the specified repo(s).
-        (e.g., ``yum --disablerepo='*' --enablerepo='somerepo'``)
-
-        .. code-block:: yaml
-
-            MyGroup:
-              pkg.group_installed:
-                - fromrepo: base,updates
-
-        .. versionadded:: 3006.2
-
-    enablerepo (ignored if ``fromrepo`` is specified)
-        Specify a disabled package repository (or repositories) to enable.
-        (e.g., ``yum --enablerepo='somerepo'``)
-
-        .. code-block:: yaml
-
-            MyGroup:
-              pkg.group_installed:
-                - enablerepo: myrepo
-
-        .. versionadded:: 3006.2
-
-    disablerepo (ignored if ``fromrepo`` is specified)
-        Specify an enabled package repository (or repositories) to disable.
-        (e.g., ``yum --disablerepo='somerepo'``)
-
-        .. code-block:: yaml
-
-            MyGroup:
-              pkg.group_installed:
-                - disablerepo: epel
-
-        .. versionadded:: 3006.2
-
-    .. note::
-        Because this is essentially a wrapper around :py:func:`pkg.install
-        <salt.modules.yumpkg.install>`, any argument which can be passed to
-        pkg.install may also be included here, and it will be passed on to the
-        call to :py:func:`pkg.install <salt.modules.yumpkg.install>`.
-    """
-    ret = {"name": name, "changes": {}, "result": False, "comment": ""}
-
-    if "pkg.group_diff" not in __salt__:
-        ret["comment"] = "pkg.group_install not available for this platform"
-        return ret
-
-    if skip is None:
-        skip = []
-    else:
-        if not isinstance(skip, list):
-            ret["comment"] = "skip must be formatted as a list"
-            return ret
-        for idx, item in enumerate(skip):
-            if not isinstance(item, str):
-                skip[idx] = str(item)
-
-    if include is None:
-        include = []
-    else:
-        if not isinstance(include, list):
-            ret["comment"] = "include must be formatted as a list"
-            return ret
-        for idx, item in enumerate(include):
-            if not isinstance(item, str):
-                include[idx] = str(item)
-
-    try:
-        diff = __salt__["pkg.group_diff"](
-            name, **salt.utils.args.clean_kwargs(**kwargs)
-        )
-    except (CommandExecutionError, TypeError) as err:
-        if "unexpected keyword argument" in str(err):
-            ret["comment"] = "Repo options are not supported on this platform"
-        else:
-            ret["comment"] = (
-                f"An error was encountered while installing/updating group '{name}': {err}."
-            )
-        return ret
-
-    mandatory = diff["mandatory"]["installed"] + diff["mandatory"]["not installed"]
-
-    invalid_skip = [x for x in mandatory if x in skip]
-    if invalid_skip:
-        ret["comment"] = (
-            "The following mandatory packages cannot be skipped: {}".format(
-                ", ".join(invalid_skip)
-            )
-        )
-        return ret
-
-    mandatory_targets = list(diff["mandatory"]["not installed"])
-    targets = list(mandatory_targets)
-    targets.extend([x for x in diff["default"]["not installed"] if x not in skip])
-    targets.extend(include)
-
-    if not targets:
-        ret["result"] = True
-        ret["comment"] = f"Group '{name}' is already installed"
-        return ret
-
-    partially_installed = (
-        diff["mandatory"]["installed"]
-        or diff["default"]["installed"]
-        or diff["optional"]["installed"]
-    )
-
-    if __opts__["test"]:
-        ret["result"] = None
-        if partially_installed:
-            ret["comment"] = (
-                f"Group '{name}' is partially installed and will be updated"
-            )
-        else:
-            ret["comment"] = f"Group '{name}' will be installed"
-        return ret
-
-    try:
-        ret["changes"] = __salt__["pkg.install"](pkgs=targets, **kwargs)
-    except CommandExecutionError as exc:
-        ret = {"name": name, "result": False}
-        if exc.info:
-            # Get information for state return from the exception.
-            ret["changes"] = exc.info.get("changes", {})
-            ret["comment"] = exc.strerror_without_changes
-        else:
-            ret["changes"] = {}
-            ret["comment"] = (
-                f"An error was encountered while installing/updating group '{name}': {exc}"
-            )
-        return ret
-
-    # Only flag a failure when a *mandatory* group member is missing after
-    # install, or when an explicitly user-requested ``include`` package is
-    # missing. Default/optional group members that the package manager could
-    # not install (e.g. arch-specific subpackages not present in any enabled
-    # repo) match the underlying ``yum/dnf group install`` behavior, which
-    # reports "No match for group package <X>" and still exits 0. Treating
-    # those as state failures contradicts the package manager's own result
-    # and surfaces as a spurious red state run -- see #68210.
-    required = list(mandatory_targets) + list(include)
-    installed_pkgs = __salt__["pkg.list_pkgs"](**kwargs)
-    failed = [x for x in required if x not in installed_pkgs]
-    if failed:
-        ret["comment"] = "Failed to install the following packages: {}".format(
-            ", ".join(failed)
-        )
-        return ret
-
-    ret["result"] = True
-    ret["comment"] = "Group '{}' was {}".format(
-        name, "updated" if partially_installed else "installed"
-    )
     return ret
 
 

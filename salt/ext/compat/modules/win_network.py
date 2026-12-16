@@ -90,7 +90,7 @@ def ping(host, timeout=False, return_boolean=False):
 
     .. code-block:: bash
 
-        salt '*' network.ping archlinux.org
+        salt '*' network.ping example.org
 
     .. versionadded:: 2016.11.0
 
@@ -98,13 +98,13 @@ def ping(host, timeout=False, return_boolean=False):
 
     .. code-block:: bash
 
-        salt '*' network.ping archlinux.org return_boolean=True
+        salt '*' network.ping example.org return_boolean=True
 
     Set the time to wait for a response in seconds.
 
     .. code-block:: bash
 
-        salt '*' network.ping archlinux.org timeout=3
+        salt '*' network.ping example.org timeout=3
     """
     if timeout:
         # Windows ping differs by having timeout be for individual echo requests.'
@@ -180,7 +180,7 @@ def traceroute(host):
 
     .. code-block:: bash
 
-        salt '*' network.traceroute archlinux.org
+        salt '*' network.traceroute example.org
     """
     ret = []
     cmd = ["tracert", salt.utils.network.sanitize_host(host)]
@@ -241,7 +241,7 @@ def nslookup(host):
 
     .. code-block:: bash
 
-        salt '*' network.nslookup archlinux.org
+        salt '*' network.nslookup example.org
     """
     ret = []
     addresses = []
@@ -315,7 +315,7 @@ def dig(host):
 
     .. code-block:: bash
 
-        salt '*' network.dig archlinux.org
+        salt '*' network.dig example.org
     """
     cmd = ["dig", salt.utils.network.sanitize_host(host)]
     return __salt__["cmd.run"](cmd, python_shell=False)
@@ -527,11 +527,11 @@ def connect(host, port=None, **kwargs):
 
     .. code-block:: bash
 
-        salt '*' network.connect archlinux.org 80
+        salt '*' network.connect example.org 80
 
-        salt '*' network.connect archlinux.org 80 timeout=3
+        salt '*' network.connect example.org 80 timeout=3
 
-        salt '*' network.connect archlinux.org 80 timeout=3 family=ipv4
+        salt '*' network.connect example.org 80 timeout=3 family=ipv4
 
         salt '*' network.connect google-public-dns-a.google.com port=53 proto=udp timeout=3
     """

@@ -61,25 +61,6 @@ variables:
             # Will be injected as the global variable "site_name".
             site_name: {{ site_name }}
 
-When writing a reactor SLS file the global context ``data`` (same as context
-``{{ data }}`` for states written with Jinja + YAML) is available. The
-following YAML + Jinja state declaration:
-
-.. code-block:: jinja
-
-    {% if data['id'] == 'mysql1' %}
-    highstate_run:
-      local.state.apply:
-        - tgt: mysql1
-    {% endif %}
-
-translates to:
-
-.. code-block:: python
-
-    if data['id'] == 'mysql1':
-        return {'highstate_run': {'local.state.apply': [{'tgt': 'mysql1'}]}}
-
 Full Example
 ------------
 

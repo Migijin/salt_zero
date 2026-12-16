@@ -701,41 +701,17 @@ def _run(
                 else:
                     # do not invoke a shell at all
                     env_cmd.extend(["--"])
-            elif __grains__["os"] in ["FreeBSD"]:
-                env_cmd = [
-                    "su",
-                    "-",
-                    runas,
-                    "-c",
-                ]
-            elif __grains__["os_family"] in ["Solaris"]:
-                env_cmd = ["su", "-", runas, "-c"]
-            elif __grains__["os_family"] in ["AIX"]:
-                env_cmd = ["su", "-", runas, "-c"]
             else:
-                # su invokes a shell by design
                 if shell:
                     env_cmd = ["su", "-s", shell, "-", runas, "-c"]
                 else:
                     env_cmd = ["su", "-", runas, "-c"]
 
             if not salt.utils.pkg.check_bundled():
-                if __grains__["os"] in ["FreeBSD"]:
-                    env_cmd.extend([f"{shell} -c {sys.executable}"])
-                else:
-                    env_cmd.extend([sys.executable])
+                env_cmd.extend([sys.executable])
             else:
                 with tempfile.NamedTemporaryFile("w", delete=False) as fp:
-                    if __grains__["os"] in ["FreeBSD"]:
-                        env_cmd.extend(
-                            [
-                                "{} -c {} python {}".format(
-                                    shell, sys.executable, fp.name
-                                )
-                            ]
-                        )
-                    else:
-                        env_cmd.extend([f"{sys.executable} python {fp.name}"])
+                    env_cmd.extend([f"{sys.executable} python {fp.name}"])
                     fp.write(py_code)
                     shutil.chown(fp.name, runas)
 
@@ -888,11 +864,7 @@ def _run(
         # stdin/stdout/stderr
         if new_kwargs["shell"] is True:
             new_kwargs["executable"] = shell
-        if salt.utils.platform.is_freebsd() and sys.version_info < (3, 9):
-            # https://bugs.python.org/issue38061
-            new_kwargs["close_fds"] = False
-        else:
-            new_kwargs["close_fds"] = True
+        new_kwargs["close_fds"] = True
 
     if not os.path.isabs(cwd) or not os.path.isdir(cwd):
         raise CommandExecutionError(

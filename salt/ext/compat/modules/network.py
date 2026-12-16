@@ -224,10 +224,6 @@ def active_tcp():
     """
     Return a dict containing information on all of the running TCP connections (currently linux and solaris only)
 
-    .. versionchanged:: 2015.8.4
-
-        Added support for SunOS
-
     CLI Example:
 
     .. code-block:: bash
@@ -249,9 +245,6 @@ def arp(expand=None):
         entry per MAC address, so any further IP addresses sharing that MAC
         are silently dropped from it. Keys that ``arp -an`` does not report
         on a given platform are set to ``None``.
-
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS
 
     .. versionchanged:: 3008.5
         Added the ``expand`` argument. The list-of-entries shape it enables
@@ -282,52 +275,16 @@ def arp(expand=None):
         comps = line.split()
         if len(comps) < 4:
             continue
-        if __grains__["kernel"] == "SunOS":
-            if ":" not in comps[-1]:
-                continue
-            entries.append(
-                {
-                    "ip": comps[1],
-                    "mac": comps[-1],
-                    "dev": comps[0],
-                    "state": None,
-                }
-            )
-        elif __grains__["kernel"] == "OpenBSD":
-            if comps[0] == "Host" or comps[1] == "(incomplete)":
-                continue
-            entries.append(
-                {
-                    "ip": comps[0],
-                    "mac": comps[1],
-                    "dev": comps[2] if len(comps) > 2 else None,
-                    "state": None,
-                }
-            )
-        elif __grains__["kernel"] == "AIX":
-            if comps[0] in ("bucket", "There"):
-                continue
-            if comps[3] in ("<incomplete>", "(incomplete)"):
-                continue
-            entries.append(
-                {
-                    "ip": comps[1].strip("(").strip(")"),
-                    "mac": comps[3],
-                    "dev": None,
-                    "state": None,
-                }
-            )
-        else:
-            if comps[3] in ("<incomplete>", "(incomplete)"):
-                continue
-            entries.append(
-                {
-                    "ip": comps[1].strip("(").strip(")"),
-                    "mac": comps[3],
-                    "dev": comps[comps.index("on") + 1] if "on" in comps[:-1] else None,
-                    "state": None,
-                }
-            )
+        if comps[3] in ("<incomplete>", "(incomplete)"):
+            continue
+        entries.append(
+            {
+                "ip": comps[1].strip("(").strip(")"),
+                "mac": comps[3],
+                "dev": comps[comps.index("on") + 1] if "on" in comps[:-1] else None,
+                "state": None,
+            }
+        )
 
     if expand:
         return entries
@@ -692,9 +649,6 @@ def mod_hostname(hostname):
     """
     Modify hostname
 
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS (Solaris 10, Illumos, SmartOS)
-
     CLI Example:
 
     .. code-block:: bash
@@ -702,8 +656,6 @@ def mod_hostname(hostname):
         salt '*' network.mod_hostname master.saltstack.com
     """
     #
-    # SunOS tested on SmartOS and OmniOS (Solaris 10 compatible)
-    # Oracle Solaris 11 uses smf, currently not supported
     #
     # /etc/nodename is the hostname only, not fqdn
     # /etc/defaultdomain is the domain
@@ -716,13 +668,6 @@ def mod_hostname(hostname):
     hostname_cmd = __utils__["path.which"]("hostnamectl") or __utils__["path.which"](
         "hostname"
     )
-    if __utils__["platform.is_sunos"]():
-        uname_cmd = (
-            "/usr/bin/uname"
-            if __utils__["platform.is_smartos"]()
-            else __utils__["path.which"]("uname")
-        )
-        check_hostname_cmd = __utils__["path.which"]("check-hostname")
 
     # Grab the old hostname so we know which hostname to change and then
     # change the hostname using the hostname command
@@ -737,12 +682,8 @@ def mod_hostname(hostname):
         else:
             log.debug("%s was unable to get hostname", hostname_cmd)
             o_hostname = __salt__["network.get_hostname"]()
-    elif not __utils__["platform.is_sunos"]():
-        # don't run hostname -f because -f is not supported on all platforms
-        o_hostname = socket.getfqdn()
     else:
-        # output: Hostname core OK: fully qualified as core.acheron.be
-        o_hostname = __salt__["cmd.run"](check_hostname_cmd).split(" ")[-1]
+        o_hostname = socket.getfqdn()
 
     if hostname_cmd.endswith("hostnamectl"):
         result = __salt__["cmd.run_all"](
@@ -758,10 +699,8 @@ def mod_hostname(hostname):
                 result["stderr"],
             )
             return False
-    elif not __utils__["platform.is_sunos"]():
-        __salt__["cmd.run"](f"{hostname_cmd} {hostname}")
     else:
-        __salt__["cmd.run"]("{} -S {}".format(uname_cmd, hostname.split(".")[0]))
+        __salt__["cmd.run"](f"{hostname_cmd} {hostname}")
 
     # Modify the /etc/hosts file to replace the old hostname with the
     # new hostname
@@ -774,65 +713,14 @@ def mod_hostname(hostname):
 
             try:
                 host[host.index(o_hostname)] = hostname
-                if __utils__["platform.is_sunos"]():
-                    # also set a copy of the hostname
-                    host[host.index(o_hostname.split(".")[0])] = hostname.split(".")[0]
             except ValueError:
                 pass
 
             fh_.write(__utils__["stringutils.to_str"]("\t".join(host) + "\n"))
 
-    # Modify the /etc/sysconfig/network configuration file to set the
-    # new hostname
-    if __grains__["os_family"] == "RedHat":
-        with __utils__["files.fopen"]("/etc/sysconfig/network", "r") as fp_:
-            network_c = [
-                __utils__["stringutils.to_unicode"](_l) for _l in fp_.readlines()
-            ]
-
-        with __utils__["files.fopen"]("/etc/sysconfig/network", "w") as fh_:
-            for net in network_c:
-                if net.startswith("HOSTNAME"):
-                    old_hostname = net.split("=", 1)[1].rstrip()
-                    quote_type = __utils__["stringutils.is_quoted"](old_hostname)
-                    fh_.write(
-                        __utils__["stringutils.to_str"](
-                            "HOSTNAME={1}{0}{1}\n".format(
-                                __utils__["stringutils.dequote"](hostname), quote_type
-                            )
-                        )
-                    )
-                else:
-                    fh_.write(__utils__["stringutils.to_str"](net))
-    elif __grains__["os_family"] in ("Debian", "NILinuxRT"):
+    if __grains__["os_family"] == "Debian":
         with __utils__["files.fopen"]("/etc/hostname", "w") as fh_:
             fh_.write(__utils__["stringutils.to_str"](hostname + "\n"))
-        if __grains__["lsb_distrib_id"] == "nilrt":
-            str_hostname = __utils__["stringutils.to_str"](hostname)
-            nirtcfg_cmd = "/usr/local/natinst/bin/nirtcfg"
-            nirtcfg_cmd += (
-                " --set section=SystemSettings,token='Host_Name',value='{}'".format(
-                    str_hostname
-                )
-            )
-            if __salt__["cmd.run_all"](nirtcfg_cmd)["retcode"] != 0:
-                raise CommandExecutionError(
-                    f"Couldn't set hostname to: {str_hostname}\n"
-                )
-    elif __grains__["os_family"] == "OpenBSD":
-        with __utils__["files.fopen"]("/etc/myname", "w") as fh_:
-            fh_.write(__utils__["stringutils.to_str"](hostname + "\n"))
-
-    # Update /etc/nodename and /etc/defaultdomain on SunOS
-    if __utils__["platform.is_sunos"]():
-        with __utils__["files.fopen"]("/etc/nodename", "w") as fh_:
-            fh_.write(__utils__["stringutils.to_str"](hostname.split(".")[0] + "\n"))
-        with __utils__["files.fopen"]("/etc/defaultdomain", "w") as fh_:
-            fh_.write(
-                __utils__["stringutils.to_str"](
-                    ".".join(hostname.split(".")[1:]) + "\n"
-                )
-            )
 
     return True
 
@@ -891,12 +779,6 @@ def routes(family=None):
     """
     Return currently configured routes from routing table
 
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS (Solaris 10, Illumos, SmartOS)
-
-    .. versionchanged:: 2016.11.4
-        Added support for AIX
-
     CLI Example:
 
     .. code-block:: bash
@@ -925,12 +807,6 @@ def default_route(family=None):
     """
     Return default route(s) from routing table
 
-    .. versionchanged:: 2015.8.0
-        Added support for SunOS (Solaris 10, Illumos, SmartOS)
-
-    .. versionchanged:: 2016.11.4
-        Added support for AIX
-
     CLI Example:
 
     .. code-block:: bash
@@ -946,13 +822,7 @@ def default_route(family=None):
     if __grains__["kernel"] == "Linux":
         default_route["inet"] = ["0.0.0.0", "default"]
         default_route["inet6"] = ["::/0", "default"]
-    elif __grains__["os"] in [
-        "FreeBSD",
-        "NetBSD",
-        "OpenBSD",
-        "MacOS",
-        "Darwin",
-    ] or __grains__["kernel"] in ("SunOS", "AIX"):
+    elif __grains__["os"] in ("MacOS", "Darwin"):
         default_route["inet"] = ["default"]
         default_route["inet6"] = ["default"]
     else:
@@ -962,8 +832,6 @@ def default_route(family=None):
     for route in _routes:
         if family:
             if route["destination"] in default_route[family]:
-                if __grains__["kernel"] == "SunOS" and route["addr_family"] != family:
-                    continue
                 ret.append(route)
         else:
             if (

@@ -1,5 +1,5 @@
 """
-Manage groups on Linux, OpenBSD and NetBSD
+Manage groups on Linux
 
 .. important::
     This module is loaded under the ``group`` virtual name. Address it as
@@ -35,12 +35,11 @@ def __virtual__():
     """
     Set the user module if the kernel is Linux or OpenBSD
     """
-    if __grains__["kernel"] in ("Linux", "OpenBSD", "NetBSD"):
+    if __grains__["kernel"] == "Linux":
         return __virtualname__
     return (
         False,
-        "The groupadd execution module cannot be loaded: "
-        " only available on Linux, OpenBSD and NetBSD",
+        "The groupadd execution module cannot be loaded:  only available on Linux",
     )
 
 
@@ -93,7 +92,7 @@ def add(name, gid=None, system=False, root=None, non_unique=False, local=False):
         cmd.append(f"-g {gid}")
         if non_unique and not local:
             cmd.append("-o")
-    if system and __grains__["kernel"] != "OpenBSD":
+    if system:
         cmd.append("-r")
 
     if root is not None and not local:
@@ -288,22 +287,9 @@ def adduser(name, username, root=None):
     Verifies if a valid username 'bar' as a member of an existing group 'foo',
     if not then adds it.
     """
-    on_suse_11 = (
-        __grains__.get("os_family") == "Suse"
-        and __grains__.get("osmajorrelease") == "11"
-    )
-
-    if __grains__["kernel"] == "Linux":
-        if on_suse_11:
-            cmd = [_which("usermod"), "-A", name, username]
-        else:
-            cmd = [_which("gpasswd"), "--add", username, name]
-        if root is not None:
-            cmd.extend(("--root", root))
-    else:
-        cmd = [_which("usermod"), "-G", name, username]
-        if root is not None:
-            cmd.extend(("-R", root))
+    cmd = [_which("gpasswd"), "--add", username, name]
+    if root is not None:
+        cmd.extend(("--root", root))
 
     retcode = __salt__["cmd.retcode"](cmd, python_shell=False)
 
@@ -332,33 +318,13 @@ def deluser(name, username, root=None):
     Removes a member user 'bar' from a group 'foo'. If group is not present
     then returns True.
     """
-    on_suse_11 = (
-        __grains__.get("os_family") == "Suse"
-        and __grains__.get("osmajorrelease") == "11"
-    )
-
     grp_info = __salt__["group.info"](name)
     try:
         if username in grp_info["members"]:
-            if __grains__["kernel"] == "Linux":
-                if on_suse_11:
-                    cmd = [_which("usermod"), "-R", name, username]
-                else:
-                    cmd = [_which("gpasswd"), "--del", username, name]
-                if root is not None:
-                    cmd.extend(("--root", root))
-                retcode = __salt__["cmd.retcode"](cmd, python_shell=False)
-            elif __grains__["kernel"] == "OpenBSD":
-                out = __salt__["cmd.run_stdout"](
-                    f"id -Gn {username}", python_shell=False
-                )
-                cmd = [_which("usermod"), "-S"]
-                cmd.append(",".join([g for g in out.split() if g != str(name)]))
-                cmd.append(f"{username}")
-                retcode = __salt__["cmd.retcode"](cmd, python_shell=False)
-            else:
-                log.error("group.deluser is not yet supported on this platform")
-                return False
+            cmd = [_which("gpasswd"), "--del", username, name]
+            if root is not None:
+                cmd.extend(("--root", root))
+            retcode = __salt__["cmd.retcode"](cmd, python_shell=False)
             return not retcode
         else:
             return True
@@ -390,48 +356,10 @@ def members(name, members_list, root=None):
     Replaces a membership list for a local group 'foo'.
         foo:x:1234:user1,user2,user3,...
     """
-    on_suse_11 = (
-        __grains__.get("os_family") == "Suse"
-        and __grains__.get("osmajorrelease") == "11"
-    )
-
-    if __grains__["kernel"] == "Linux":
-        if on_suse_11:
-            for old_member in __salt__["group.info"](name).get("members"):
-                __salt__["cmd.run"](
-                    "{} -R {} {}".format(_which("groupmod"), old_member, name),
-                    python_shell=False,
-                )
-            cmd = [_which("groupmod"), "-A", members_list, name]
-        else:
-            cmd = [_which("gpasswd"), "--members", members_list, name]
-        if root is not None:
-            cmd.extend(("--root", root))
-        retcode = __salt__["cmd.retcode"](cmd, python_shell=False)
-    elif __grains__["kernel"] == "OpenBSD":
-        retcode = 1
-        grp_info = __salt__["group.info"](name)
-        if grp_info and name in grp_info["name"]:
-            __salt__["cmd.run"](
-                "{} {}".format(_which("groupdel"), name), python_shell=False
-            )
-            __salt__["cmd.run"](
-                "{} -g {} {}".format(_which("groupadd"), grp_info["gid"], name),
-                python_shell=False,
-            )
-            for user in members_list.split(","):
-                if user:
-                    retcode = __salt__["cmd.retcode"](
-                        [_which("usermod"), "-G", name, user], python_shell=False
-                    )
-                    if not retcode == 0:
-                        break
-                # provided list is '': users previously deleted from group
-                else:
-                    retcode = 0
-    else:
-        log.error("group.members is not yet supported on this platform")
-        return False
+    cmd = [_which("gpasswd"), "--members", members_list, name]
+    if root is not None:
+        cmd.extend(("--root", root))
+    retcode = __salt__["cmd.retcode"](cmd, python_shell=False)
 
     return not retcode
 

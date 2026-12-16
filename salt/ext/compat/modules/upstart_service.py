@@ -71,7 +71,7 @@ def __virtual__():
             "The upstart execution module failed to load: this system was booted with"
             " systemd.",
         )
-    elif __grains__["os"] in ("Ubuntu", "Linaro", "elementary OS", "Mint"):
+    elif __grains__['os'] == 'Ubuntu':
         return __virtualname__
     elif __grains__["os"] in ("Debian", "Raspbian"):
         debian_initctl = "/sbin/initctl"

@@ -375,12 +375,7 @@ def set_password(name, password, use_usermod=False, root=None):
 
     if not salt.utils.data.is_true(use_usermod):
         # Edit the shadow file directly
-        # ALT Linux uses tcb to store password hashes. More information found
-        # in manpage (http://docs.altlinux.org/manpages/tcb.5.html)
-        if __grains__["os"] == "ALT":
-            s_file = f"/etc/tcb/{name}/shadow"
-        else:
-            s_file = "/etc/shadow"
+        s_file = "/etc/shadow"
         if root:
             s_file = os.path.join(root, os.path.relpath(s_file, os.path.sep))
 

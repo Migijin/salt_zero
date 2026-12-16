@@ -628,7 +628,7 @@ def service_name():
     """
     Return the proper service name based on platform
     """
-    return "salt_minion" if "bsd" in sys.platform else "salt-minion"
+    return 'salt-minion'
 
 
 # The loaders a threaded job needs from one MinionBase.gen_modules() call. They
@@ -857,7 +857,6 @@ class MinionBase:
         if not isinstance(opts, OptsDict):
             opts = OptsDict.from_dict(opts, name="minionbase_opts")
         self.opts = opts
-        self.schedule_leader = opts.get("schedule_leader", True)
 
     def gen_modules(self, initial_load=False, context=None):
         """
@@ -1613,7 +1612,6 @@ class MinionManager(MinionBase):
         if not isinstance(master, str):
             raise SaltClientError("Configure a single master address")
         s_opts = OptsDict.from_parent(self.opts, name=f"minion_manager:{master}")
-        s_opts["schedule_leader"] = True
         minion = self._create_minion_object(
             s_opts,
             s_opts["auth_timeout"],
@@ -1837,8 +1835,6 @@ class Minion(MinionBase):
 
         # Clean up stale queue lock that might have been left behind if the minion
         # was killed forcefully (SIGKILL). This ensures recovery on restart.
-        # In multimaster, each Minion instance has its own per-master lock path,
-        # so this cleanup cannot interfere across masters sharing a cachedir.
         lock_path = salt.utils.state.queue_lock_path(self.opts)
         if os.path.isfile(lock_path):
             try:
@@ -2226,30 +2222,14 @@ class Minion(MinionBase):
             opts.mutate_key("grains", new_grains)
         self.utils = salt.loader.utils(opts, proxy=proxy, context=context)
 
-        if opts.get("multimaster", False):
-            # Use OptsDict copy-on-write instead of deepcopy
-            # Loader already handles OptsDict, so this is safe
-            # opts is guaranteed to be OptsDict (set by MinionBase.__init__ via super().__init__)
-            from salt.utils.optsdict import OptsDict
-
-            s_opts = OptsDict.from_parent(opts, name="minion_multimaster_loader")
-            functions = salt.loader.minion_mods(
-                s_opts,
-                utils=self.utils,
-                proxy=proxy,
-                loaded_base_name=self.loaded_base_name,
-                notify=notify,
-                context=context,
-            )
-        else:
-            functions = salt.loader.minion_mods(
-                opts,
-                utils=self.utils,
-                notify=notify,
-                proxy=proxy,
-                loaded_base_name=self.loaded_base_name,
-                context=context,
-            )
+        functions = salt.loader.minion_mods(
+            opts,
+            utils=self.utils,
+            notify=notify,
+            proxy=proxy,
+            loaded_base_name=self.loaded_base_name,
+            context=context,
+        )
         returners = salt.loader.returners(opts, functions, proxy=proxy, context=context)
         errors = {}
         if "_errors" in functions:
@@ -4806,10 +4786,6 @@ class Minion(MinionBase):
         Set up the scheduler.
         This is safe to call multiple times.
         """
-        # In multimaster configuration only one minion shall execute schedule jobs
-        if not self.schedule_leader:
-            return
-
         self._setup_core()
 
         loop_interval = self.opts["loop_interval"]

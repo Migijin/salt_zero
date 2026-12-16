@@ -807,8 +807,8 @@ class Schedule:
 
         # Salt-internal scheduled jobs use the ``__``-prefix convention on
         # their schedule key (``__mine_interval``, ``__master_alive_*``,
-        # ``__master_failback``, ``__ping_master``) -- see
-        # ``salt.minion.Minion.setup_scheduler`` and the metaproxy analogs
+        # ``__ping_master``) -- see
+        # ``salt.minion.Minion.setup_scheduler``
         # that inject these via ``self.schedule.add_job``.  Dispatch them
         # through the unfiltered inner loader so they still fire under a
         # strict ``whitelist_modules`` that omits ``mine`` / ``status`` /

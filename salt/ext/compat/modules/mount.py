@@ -5,7 +5,6 @@ Salt module to manage Unix mounts and the fstab file
 import logging
 import os
 import re
-from collections import OrderedDict
 
 import salt.utils.args
 import salt.utils.data
@@ -117,107 +116,6 @@ def _active_mounts(ret):
     return ret
 
 
-def _active_mounts_aix(ret):
-    """
-    List active mounts on AIX systems
-    """
-    for line in __salt__["cmd.run_stdout"]("mount -p").split("\n"):
-        comps = re.sub(r"\s+", " ", line).split()
-        if comps:
-            if comps[0] == "node" or comps[0] == "--------":
-                continue
-            comps_len = len(comps)
-            if line.startswith((" ", "\t")):
-                curr_opts = (
-                    _resolve_user_group_names(comps[6].split(","))
-                    if 7 == comps_len
-                    else []
-                )
-                if curr_opts:
-                    ret[comps[1]] = {
-                        "device": comps[0],
-                        "fstype": comps[2],
-                        "opts": curr_opts,
-                    }
-                else:
-                    ret[comps[1]] = {"device": comps[0], "fstype": comps[2]}
-            else:
-                curr_opts = (
-                    _resolve_user_group_names(comps[7].split(","))
-                    if 8 == comps_len
-                    else []
-                )
-                if curr_opts:
-                    ret[comps[2]] = {
-                        "node": comps[0],
-                        "device": comps[1],
-                        "fstype": comps[3],
-                        "opts": curr_opts,
-                    }
-                else:
-                    ret[comps[2]] = {
-                        "node": comps[0],
-                        "device": comps[1],
-                        "fstype": comps[3],
-                    }
-    return ret
-
-
-def _active_mounts_freebsd(ret):
-    """
-    List active mounts on FreeBSD systems
-    """
-    for line in __salt__["cmd.run_stdout"]("mount -p").split("\n"):
-        comps = re.sub(r"\s+", " ", line).split()
-        ret[comps[1]] = {
-            "device": comps[0],
-            "fstype": comps[2],
-            "opts": _resolve_user_group_names(comps[3].split(",")),
-        }
-    return ret
-
-
-def _active_mounts_solaris(ret):
-    """
-    List active mounts on Solaris systems
-    """
-    for line in __salt__["cmd.run_stdout"]("mount -v").split("\n"):
-        comps = re.sub(r"\s+", " ", line).split()
-        ret[comps[2]] = {
-            "device": comps[0],
-            "fstype": comps[4],
-            "opts": _resolve_user_group_names(comps[5].split("/")),
-        }
-    return ret
-
-
-def _active_mounts_openbsd(ret):
-    """
-    List active mounts on OpenBSD systems
-    """
-    for line in __salt__["cmd.run_stdout"]("mount -v").split("\n"):
-        comps = re.sub(r"\s+", " ", line).split()
-        parens = re.findall(r"\((.*?)\)", line, re.DOTALL)
-        if len(parens) > 1:
-            nod = __salt__["cmd.run_stdout"](f"ls -l {comps[0]}")
-            nod = " ".join(nod.split()).split(" ")
-            ret[comps[3]] = {
-                "device": comps[0],
-                "fstype": comps[5],
-                "opts": _resolve_user_group_names(parens[1].split(", ")),
-                "major": str(nod[4].strip(",")),
-                "minor": str(nod[5]),
-                "device_uuid": parens[0],
-            }
-        else:
-            ret[comps[2]] = {
-                "device": comps[0],
-                "fstype": comps[4],
-                "opts": _resolve_user_group_names(parens[0].split(", ")),
-            }
-    return ret
-
-
 def _active_mounts_darwin(ret):
     """
     List active mounts on Mac OS systems
@@ -305,15 +203,7 @@ def active(extended=False):
         salt '*' mount.active
     """
     ret = {}
-    if __grains__["os"] == "FreeBSD":
-        _active_mounts_freebsd(ret)
-    elif "AIX" in __grains__["kernel"]:
-        _active_mounts_aix(ret)
-    elif __grains__["kernel"] == "SunOS":
-        _active_mounts_solaris(ret)
-    elif __grains__["os"] == "OpenBSD":
-        _active_mounts_openbsd(ret)
-    elif __grains__["os"] in ["MacOS", "Darwin"]:
+    if __grains__["os"] in ["MacOS", "Darwin"]:
         _active_mounts_darwin(ret)
     else:
         if extended:
@@ -424,289 +314,6 @@ class _fstab_entry:
         return True
 
 
-class _vfstab_entry:
-    """
-    Utility class for manipulating vfstab entries. Primarily we're parsing,
-    formatting, and comparing lines. Parsing emits dicts expected from
-    fstab() or raises a ValueError.
-
-    Note: We'll probably want to use os.normpath and os.normcase on 'name'
-    Note: This parses vfstab entries on Solaris like systems
-
-    #device     device      mount       FS  fsck    mount   mount
-    #to mount   to fsck     point       type    pass    at boot options
-    #
-    /devices    -   /devices            devfs    -   no     -
-    """
-
-    class ParseError(ValueError):
-        """Error raised when a line isn't parsible as an fstab entry"""
-
-    vfstab_keys = (
-        "device",
-        "device_fsck",
-        "name",
-        "fstype",
-        "pass_num",
-        "mount_at_boot",
-        "opts",
-    )
-    # NOTE: weird formatting to match default spacing on Solaris
-    vfstab_format = (
-        "{device:<11} {device_fsck:<3} {name:<19} {fstype:<8} {pass_num:<3}"
-        " {mount_at_boot:<6} {opts}\n"
-    )
-
-    @classmethod
-    def dict_from_line(cls, line):
-        if line.startswith("#"):
-            raise cls.ParseError("Comment!")
-
-        comps = line.split()
-        if len(comps) != 7:
-            raise cls.ParseError("Invalid Entry!")
-
-        output = dict(zip(cls.vfstab_keys, comps))
-
-        # Keep the old "pass_fsck" attribute until
-        # fully deprecation of "pass_fsck" in favor of "pass_num" in
-        # the output expected for Salt 3011
-        output["pass_fsck"] = output["pass_num"]
-
-        return output
-
-    @classmethod
-    def from_line(cls, *args, **kwargs):
-        return cls(**cls.dict_from_line(*args, **kwargs))
-
-    @classmethod
-    def dict_to_line(cls, entry):
-        return cls.vfstab_format.format(**entry)
-
-    def __str__(self):
-        """
-        String value, only works for full repr
-        """
-        return self.dict_to_line(self.criteria)
-
-    def __repr__(self):
-        """
-        Always works
-        """
-        return repr(self.criteria)
-
-    def pick(self, keys):
-        """
-        Returns an instance with just those keys
-        """
-        subset = {key: self.criteria[key] for key in keys}
-        return self.__class__(**subset)
-
-    def __init__(self, **criteria):
-        """
-        Store non-empty, non-null values to use as filter
-        """
-        items = [
-            key_value for key_value in criteria.items() if key_value[1] is not None
-        ]
-        items = [(key_value1[0], str(key_value1[1])) for key_value1 in items]
-        self.criteria = dict(items)
-
-    @staticmethod
-    def norm_path(path):
-        """
-        Resolve equivalent paths equivalently
-        """
-        return os.path.normcase(os.path.normpath(path))
-
-    def match(self, line):
-        """
-        Compare potentially partial criteria against line
-        """
-        entry = self.dict_from_line(line)
-        for key, value in self.criteria.items():
-            if key == "opts":
-                ex_opts = sorted(entry.get(key, "").split(","))
-                cr_opts = sorted(value.split(","))
-                if ex_opts != cr_opts:
-                    return False
-            elif entry[key] != value:
-                return False
-        return True
-
-
-class _FileSystemsEntry:
-    """
-    Utility class for manipulating filesystem entries. Primarily we're parsing,
-    formatting, and comparing lines. Parsing emits dicts expected from
-    fstab() or raises a ValueError.
-
-    Note: We'll probably want to use os.normpath and os.normcase on 'name'
-    """
-
-    class ParseError(ValueError):
-        """
-        Error raised when a line isn't parsible as an fstab entry
-        """
-
-    filesystems_keys = ("device", "name", "fstype", "vfstype", "opts", "mount")
-
-    # preserve data format of filesystems
-    compatibility_keys = (
-        "dev",
-        "dev",
-        "name",
-        "fstype",
-        "vfstype",
-        "opts",
-        "mount",
-        "type",
-        "vfs",
-        "account",
-        "boot",
-        "check",
-        "free",
-        "nodename",
-        "quota",
-        "size",
-        "vol",
-        "log",
-    )
-
-    @classmethod
-    def dict_from_lines(cls, lines, keys=filesystems_keys):
-        if len(lines) < 2:
-            raise ValueError(f"Invalid number of lines: {lines}")
-        if not keys:
-            # if empty force default filesystems_keys
-            keys = _FileSystemsEntry.filesystems_keys
-        elif len(keys) < 6:
-            raise ValueError(f"Invalid key name array: {keys}")
-
-        blk_lines = lines
-        orddict = OrderedDict()
-        orddict["name"] = blk_lines[0].split(":")[0].strip()
-        blk_lines.pop(0)
-        for line in blk_lines:
-            if line.startswith("#"):
-                raise cls.ParseError("Comment!")
-
-            comps = line.split("= ")
-            if len(comps) != 2:
-                raise cls.ParseError("Invalid Entry!")
-
-            key_name = comps[0].strip()
-            if key_name in keys:
-                orddict[key_name] = comps[1].strip()
-            else:
-                raise ValueError(f"Invalid name for use in filesystems: {key_name}")
-
-        return orddict
-
-    @classmethod
-    def dict_from_cmd_line(cls, ipargs, keys):
-        cmdln_dict = ipargs
-        if keys:
-            for key, value in keys.items():
-                # ignore unknown or local scope keys
-                if key.startswith("__"):
-                    continue
-                if key in _FileSystemsEntry.compatibility_keys:
-                    cmdln_dict[key] = value
-
-        return cmdln_dict
-
-    @classmethod
-    def from_line(cls, *args, **kwargs):
-        return cls(**cls.dict_from_cmd_line(*args, **kwargs))
-
-    @classmethod
-    def dict_to_lines(cls, fsys_dict_entry):
-        entry = fsys_dict_entry
-        strg_out = entry["name"] + ":" + os.linesep
-        for k, v in entry.items():
-            if "name" not in k:
-                strg_out += f"\t{k}\t\t= {v}" + os.linesep
-        strg_out += os.linesep
-        return str(strg_out)
-
-    @classmethod
-    def dict_to_list_lines(cls, fsys_dict_entry):
-        entry = fsys_dict_entry
-        list_out = []
-        list_out.append(str(entry["name"] + ":" + os.linesep))
-        for k, v in entry.items():
-            if "name" not in k:
-                list_out.append(str(f"\t{k}\t\t= {v}" + os.linesep))
-        list_out.append(str(os.linesep))
-        return list_out
-
-    def dict_from_entry(self):
-        ret = OrderedDict()
-        ret[self.criteria["name"]] = self.criteria
-        return ret
-
-    def __str__(self):
-        """
-        String value, only works for full repr
-        """
-        return self.dict_to_lines(self.criteria)
-
-    def __repr__(self):
-        """
-        Always works
-        """
-        return repr(self.criteria)
-
-    def pick(self, keys):
-        """
-        Returns an instance with just those keys
-        """
-        subset = {key: self.criteria[key] for key in keys}
-        return self.__class__(**subset)
-
-    def __init__(self, **criteria):
-        """
-        Store non-empty, non-null values to use as filter
-        """
-        items = [
-            key_value for key_value in criteria.items() if key_value[1] is not None
-        ]
-        items = [(key_value1[0], str(key_value1[1])) for key_value1 in items]
-        self.criteria = OrderedDict(items)
-
-    @staticmethod
-    def norm_path(path):
-        """
-        Resolve equivalent paths equivalently
-        """
-        return os.path.normcase(os.path.normpath(path))
-
-    def match(self, fsys_view):
-        """
-        Compare potentially partial criteria against built filesystems entry dictionary
-        """
-        evalue_dict = fsys_view[1]
-        for key, value in self.criteria.items():
-            if key in evalue_dict:
-                if key == "opts":
-                    ex_opts = sorted(evalue_dict.get(key, "").split(","))
-                    cr_opts = sorted(value.split(","))
-                    if ex_opts != cr_opts:
-                        return False
-                elif evalue_dict[key] != value:
-                    return False
-            else:
-                return False
-        return True
-
-    def __getitem__(self, key):
-        """
-        Return value for input key
-        """
-        return self.criteria[key]
-
-
 def fstab(config="/etc/fstab"):
     """
     .. versionchanged:: 2016.3.2
@@ -731,13 +338,7 @@ def fstab(config="/etc/fstab"):
         for line in ifile:
             line = salt.utils.stringutils.to_unicode(line)
             try:
-                if __grains__["kernel"] == "SunOS":
-                    # Note: comments use in default vfstab file!
-                    if line[0] == "#":
-                        continue
-                    entry = _vfstab_entry.dict_from_line(line)
-                else:
-                    entry = _fstab_entry.dict_from_line(line)
+                entry = _fstab_entry.dict_from_line(line)
 
                 entry["opts"] = entry["opts"].split(",")
 
@@ -747,31 +348,8 @@ def fstab(config="/etc/fstab"):
                 ret[entry.pop("name")] = entry
             except _fstab_entry.ParseError:
                 pass
-            except _vfstab_entry.ParseError:
-                pass
 
     return ret
-
-
-def vfstab(config="/etc/vfstab"):
-    """
-    .. versionadded:: 2016.3.2
-
-    List the contents of the vfstab
-
-    .. versionchanged:: 3009.0
-        The output dictionary now includes the ``pass_num`` key to align with
-        input arguments. The legacy ``pass_fsck`` key is deprecated and will be
-        removed in Salt 3011.
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' mount.vfstab
-    """
-    # NOTE: vfstab is a wrapper for fstab
-    return fstab(config)
 
 
 def rm_fstab(name, device, config="/etc/fstab"):
@@ -788,10 +366,7 @@ def rm_fstab(name, device, config="/etc/fstab"):
     """
     modified = False
 
-    if __grains__["kernel"] == "SunOS":
-        criteria = _vfstab_entry(name=name, device=device)
-    else:
-        criteria = _fstab_entry(name=name, device=device)
+    criteria = _fstab_entry(name=name, device=device)
 
     lines = []
     try:
@@ -805,8 +380,6 @@ def rm_fstab(name, device, config="/etc/fstab"):
                         lines.append(line)
 
                 except _fstab_entry.ParseError:
-                    lines.append(line)
-                except _vfstab_entry.ParseError:
                     lines.append(line)
 
     except OSError as exc:
@@ -824,22 +397,6 @@ def rm_fstab(name, device, config="/etc/fstab"):
     # Note: not clear why we always return 'True'
     # --just copying previous behavior at this point...
     return True
-
-
-def rm_vfstab(name, device, config="/etc/vfstab"):
-    """
-    .. versionadded:: 2016.3.2
-
-    Remove the mount point from the vfstab
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' mount.rm_vfstab /mnt/foo /device/c0t0d0p0
-    """
-    ## NOTE: rm_vfstab is a wrapper for rm_fstab
-    return rm_fstab(name, device, config)
 
 
 def set_fstab(
@@ -960,146 +517,6 @@ def set_fstab(
                         lines.append(line)
 
                 except _fstab_entry.ParseError:
-                    lines.append(line)
-
-    except OSError as exc:
-        msg = "Couldn't read from {0}: {1}"
-        raise CommandExecutionError(msg.format(config, exc))
-
-    # add line if not present or changed
-    if ret is None:
-        lines.append(str(entry))
-        ret = "new"
-
-    if ret != "present":  # ret in ['new', 'change']:
-        if not salt.utils.args.test_mode(test=test, **kwargs):
-            try:
-                with salt.utils.files.fopen(config, "wb") as ofile:
-                    # The line was changed, commit it!
-                    ofile.writelines(salt.utils.data.encode(lines))
-            except OSError:
-                msg = "File not writable {0}"
-                raise CommandExecutionError(msg.format(config))
-
-    return ret
-
-
-def set_vfstab(
-    name,
-    device,
-    fstype,
-    opts="-",
-    device_fsck="-",
-    pass_num="-",
-    mount_at_boot="yes",
-    config="/etc/vfstab",
-    test=False,
-    match_on="auto",
-    not_change=False,
-    **kwargs,
-):
-    """
-    .. versionadded:: 2016.3.2
-
-    Verify that this mount is represented in the fstab, change the mount
-    to match the data passed, or add the mount if it is not present.
-
-    If the entry is found via `match_on` and `not_change` is True, the
-    current line will be preserved.
-
-    .. versionchanged:: 3009.0
-        The ``pass_fsck`` argument is being deprecated in favor of ``pass_num``
-        to align this parameter name with other functions within the mount module.
-        The legacy ``pass_fsck`` argument will be removed in Salt 3011.
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' mount.set_vfstab /mnt/foo /device/c0t0d0p0 ufs
-    """
-
-    pass_num = _resolve_pass_num(pass_num, kwargs)
-
-    # Fix the opts type if it is a list
-    if isinstance(opts, list):
-        opts = ",".join(opts)
-
-    # Map unknown values for mount_at_boot to no
-    if mount_at_boot != "yes":
-        mount_at_boot = "no"
-
-    # preserve arguments for updating
-    entry_args = {
-        "name": name,
-        "device": device,
-        "fstype": fstype,
-        "opts": opts,
-        "device_fsck": device_fsck,
-        "pass_num": pass_num,
-        "mount_at_boot": mount_at_boot,
-    }
-
-    lines = []
-    ret = None
-
-    # Transform match_on into list--items will be checked later
-    if isinstance(match_on, list):
-        pass
-    elif not isinstance(match_on, str):
-        msg = "match_on must be a string or list of strings"
-        raise CommandExecutionError(msg)
-    elif match_on == "auto":
-        # Try to guess right criteria for auto....
-        # NOTE: missing some special fstypes here
-        specialFSes = frozenset(
-            ["devfs", "proc", "ctfs", "objfs", "sharefs", "fs", "tmpfs"]
-        )
-
-        if fstype in specialFSes:
-            match_on = ["name"]
-        else:
-            match_on = ["device"]
-    else:
-        match_on = [match_on]
-
-    # generate entry and criteria objects, handle invalid keys in match_on
-    entry = _vfstab_entry(**entry_args)
-    try:
-        criteria = entry.pick(match_on)
-
-    except KeyError:
-
-        def filterFn(key):
-            return key not in _vfstab_entry.vfstab_keys
-
-        invalid_keys = filter(filterFn, match_on)
-
-        msg = f'Unrecognized keys in match_on: "{invalid_keys}"'
-        raise CommandExecutionError(msg)
-
-    # parse file, use ret to cache status
-    if not os.path.isfile(config):
-        raise CommandExecutionError(f'Bad config file "{config}"')
-
-    try:
-        with salt.utils.files.fopen(config, "r") as ifile:
-            for line in ifile:
-                line = salt.utils.stringutils.to_unicode(line)
-                try:
-                    if criteria.match(line):
-                        # Note: If ret isn't None here,
-                        # we've matched multiple lines
-                        ret = "present"
-                        if entry.match(line) or not_change:
-                            lines.append(line)
-                        else:
-                            ret = "change"
-                            lines.append(str(entry))
-                    else:
-                        lines.append(line)
-
-                except _vfstab_entry.ParseError:
                     lines.append(line)
 
     except OSError as exc:
@@ -1362,15 +779,7 @@ def mount(
         args = f"-o {lopts}"
 
     if fstype:
-        # use of fstype on AIX differs from typical Linux use of -t
-        # functionality AIX uses -v vfsname, -t fstype mounts all with
-        # fstype in /etc/filesystems
-        if "AIX" in __grains__["os"]:
-            args += f" -v {fstype}"
-        elif "solaris" in __grains__["os"].lower():
-            args += f" -F {fstype}"
-        else:
-            args += f" -t {fstype}"
+        args += f" -t {fstype}"
 
     cmd = "mount "
     if device:
@@ -1401,20 +810,12 @@ def remount(name, device, mkmnt=False, fstype="", opts="defaults", user=None):
         if fstype == "smbfs":
             force_mount = True
 
-    if "AIX" in __grains__["os"]:
-        if opts == "defaults":
-            opts = []
-
     if isinstance(opts, str):
         opts = opts.split(",")
     mnts = active()
     if name in mnts:
         # The mount point is mounted, attempt to remount it with the given data
-        if "remount" not in opts and __grains__["os"] not in [
-            "OpenBSD",
-            "MacOS",
-            "Darwin",
-        ]:
+        if "remount" not in opts and __grains__["os"] not in ("MacOS", "Darwin"):
             opts.append("remount")
         if force_mount:
             # We need to force the mount but first we should unmount
@@ -1425,17 +826,9 @@ def remount(name, device, mkmnt=False, fstype="", opts="defaults", user=None):
             args = f"-o {lopts}"
 
         if fstype:
-            # use of fstype on AIX differs from typical Linux use of
-            # -t functionality AIX uses -v vfsname, -t fstype mounts
-            # all with fstype in /etc/filesystems
-            if "AIX" in __grains__["os"]:
-                args += f" -v {fstype}"
-            elif "solaris" in __grains__["os"].lower():
-                args += f" -F {fstype}"
-            else:
-                args += f" -t {fstype}"
+            args += f" -t {fstype}"
 
-        if __grains__["os"] not in ["OpenBSD", "MacOS", "Darwin"] or force_mount:
+        if __grains__["os"] not in ("MacOS", "Darwin") or force_mount:
             cmd = f"mount {args} '{device}' '{name}' "
         else:
             cmd = f"mount -u {args} '{device}' '{name}' "
@@ -1519,56 +912,17 @@ def swaps():
         salt '*' mount.swaps
     """
     ret = {}
-    if __grains__["kernel"] == "SunOS":
-        for line in __salt__["cmd.run_stdout"]("swap -l").splitlines():
-            if line.startswith("swapfile"):
+    with salt.utils.files.fopen("/proc/swaps") as fp_:
+        for line in fp_:
+            line = salt.utils.stringutils.to_unicode(line)
+            if line.startswith("Filename"):
                 continue
             comps = line.split()
             ret[comps[0]] = {
-                "type": "device" if comps[0].startswith(("/dev", "swap")) else "file",
-                "size": int(comps[3]),
-                "used": (int(comps[3]) - int(comps[4])),
-                "priority": "-",
-            }
-    elif "AIX" in __grains__["kernel"]:
-        for line in __salt__["cmd.run_stdout"]("swap -l").splitlines():
-            if line.startswith("device"):
-                continue
-            comps = line.split()
-
-            # AIX uses MB for units
-            ret[comps[0]] = {
-                "type": "device",
-                "size": int(comps[3][:-2]) * 1024,
-                "used": (int(comps[3][:-2]) - int(comps[4][:-2])) * 1024,
-                "priority": "-",
-            }
-    elif __grains__["os"] != "OpenBSD":
-        with salt.utils.files.fopen("/proc/swaps") as fp_:
-            for line in fp_:
-                line = salt.utils.stringutils.to_unicode(line)
-                if line.startswith("Filename"):
-                    continue
-                comps = line.split()
-                ret[comps[0]] = {
-                    "type": comps[1],
-                    "size": comps[2],
-                    "used": comps[3],
-                    "priority": comps[4],
-                }
-    else:
-        for line in __salt__["cmd.run_stdout"]("swapctl -kl").splitlines():
-            if line.startswith(("Device", "Total")):
-                continue
-            swap_type = "file"
-            comps = line.split()
-            if comps[0].startswith("/dev/"):
-                swap_type = "partition"
-            ret[comps[0]] = {
-                "type": swap_type,
-                "size": comps[1],
-                "used": comps[2],
-                "priority": comps[5],
+                "type": comps[1],
+                "size": comps[2],
+                "used": comps[3],
+                "priority": comps[4],
             }
     return ret
 
@@ -1592,16 +946,10 @@ def swapon(name, priority=None):
         ret["new"] = False
         return ret
 
-    if __grains__["kernel"] == "SunOS":
-        if __grains__["virtual"] != "zone":
-            __salt__["cmd.run"](f"swap -a '{name}'", python_shell=False)
-        else:
-            return False
-    else:
-        cmd = f"swapon '{name}'"
-        if priority and "AIX" not in __grains__["kernel"]:
-            cmd += f" -p {priority}"
-        __salt__["cmd.run"](cmd, python_shell=False)
+    cmd = f"swapon '{name}'"
+    if priority:
+        cmd += f" -p {priority}"
+    __salt__["cmd.run"](cmd, python_shell=False)
 
     on_ = swaps()
     if name in on_:
@@ -1626,15 +974,7 @@ def swapoff(name):
     """
     on_ = swaps()
     if name in on_:
-        if __grains__["kernel"] == "SunOS":
-            if __grains__["virtual"] != "zone":
-                __salt__["cmd.run"](f"swap -a '{name}'", python_shell=False)
-            else:
-                return False
-        elif __grains__["os"] != "OpenBSD":
-            __salt__["cmd.run"](f"swapoff '{name}'", python_shell=False)
-        else:
-            __salt__["cmd.run"](f"swapctl -d '{name}'", python_shell=False)
+        __salt__["cmd.run"](f"swapoff '{name}'", python_shell=False)
         on_ = swaps()
         if name in on_:
             return False
@@ -1745,297 +1085,6 @@ def delete_mount_cache(real_name):
                 if not cache_write:
                     raise CommandExecutionError("Unable to write mount cache.")
     return True
-
-
-def _filesystems(config="/etc/filesystems", leading_key=True):
-    """
-    Return the contents of the filesystems in an OrderedDict
-
-    config
-        File containing filesystem infomation
-
-    leading_key
-        True    return dictionary keyed by 'name' and value as dictionary with other keys, values (name excluded)
-                OrderedDict({ '/dir' : OrderedDict({'dev': '/dev/hd8', .... }}))
-
-        False   return dictionary  keyed by 'name' and value as dictionary with all keys, values (name included)
-                OrderedDict({ '/dir' : OrderedDict({'name': '/dir', 'dev': '/dev/hd8', ... })})
-    """
-    ret = OrderedDict()
-    lines = []
-    parsing_block = False
-    if not os.path.isfile(config) or "AIX" not in __grains__["kernel"]:
-        return ret
-
-    # read in block of filesystems, block starts with '/' till empty line
-    with salt.utils.files.fopen(config) as ifile:
-        for line in ifile:
-            line = salt.utils.stringutils.to_unicode(line)
-
-            # skip till first entry
-            if not line.startswith("/") and not parsing_block:
-                continue
-
-            if line.startswith("/"):
-                parsing_block = True
-                lines.append(line)
-            elif not line.split():
-                parsing_block = False
-                try:
-                    entry = _FileSystemsEntry.dict_from_lines(
-                        lines, _FileSystemsEntry.compatibility_keys
-                    )
-                    lines = []
-                    if "opts" in entry:
-                        entry["opts"] = entry["opts"].split(",")
-                    while entry["name"] in ret:
-                        entry["name"] += "_"
-
-                    if leading_key:
-                        ret[entry.pop("name")] = entry
-                    else:
-                        ret[entry["name"]] = entry
-
-                except _FileSystemsEntry.ParseError:
-                    pass
-            else:
-                lines.append(line)
-
-    return ret
-
-
-def filesystems(config="/etc/filesystems"):
-    """
-    .. versionadded:: 2018.3.3
-
-    List the contents of the filesystems
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' mount.filesystems
-    """
-    ret = {}
-    if "AIX" not in __grains__["kernel"]:
-        return ret
-
-    ret_dict = _filesystems(config)
-    if ret_dict:
-        ret_key = next(iter(ret_dict.keys()))
-        ret = {ret_key: dict(ret_dict[ret_key])}
-
-    return ret
-
-
-def set_filesystems(
-    name,
-    device,
-    vfstype,
-    opts="-",
-    mount="true",
-    config="/etc/filesystems",
-    test=False,
-    match_on="auto",
-    not_change=False,
-    **kwargs,
-):
-    """
-    .. versionadded:: 2018.3.3
-
-    Verify that this mount is represented in the filesystems, change the mount
-    to match the data passed, or add the mount if it is not present on AIX
-
-    If the entry is found via `match_on` and `not_change` is True, the
-    current line will be preserved.
-
-        Provide information if the path is mounted
-
-    :param name:          The name of the mount point where the device is mounted.
-    :param device:        The device that is being mounted.
-    :param vfstype:       The file system that is used (AIX has two fstypes, fstype and vfstype - similar to Linux fstype)
-    :param opts:          Additional options used when mounting the device.
-    :param mount:         Mount if not mounted, default True.
-    :param config:        Configuration file, default /etc/filesystems.
-    :param match:         File systems type to match on, default auto
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' mount.set_filesystems /mnt/foo /dev/sdz1 jfs2
-    """
-    # Fix the opts type if it is a list
-    if isinstance(opts, list):
-        opts = ",".join(opts)
-
-    # preserve arguments for updating
-    entry_args = {
-        "name": name,
-        "dev": device.replace("\\ ", "\\040"),
-        "vfstype": vfstype,
-        "opts": opts,
-        "mount": mount,
-    }
-
-    view_lines = []
-    ret = None
-
-    if "AIX" not in __grains__["kernel"]:
-        return ret
-
-    # Transform match_on into list--items will be checked later
-    if isinstance(match_on, list):
-        pass
-    elif not isinstance(match_on, str):
-        raise CommandExecutionError("match_on must be a string or list of strings")
-    elif match_on == "auto":
-        # Try to guess right criteria for auto....
-        # added IBM types from sys/vmount.h after btrfs
-        # NOTE: missing some special fstypes here
-        specialFSes = frozenset(
-            [
-                "none",
-                "tmpfs",
-                "sysfs",
-                "proc",
-                "fusectl",
-                "debugfs",
-                "securityfs",
-                "devtmpfs",
-                "cgroup",
-                "btrfs",
-                "cdrfs",
-                "procfs",
-                "jfs",
-                "jfs2",
-                "nfs",
-                "sfs",
-                "nfs3",
-                "cachefs",
-                "udfs",
-                "cifs",
-                "namefs",
-                "pmemfs",
-                "ahafs",
-                "nfs4",
-                "autofs",
-                "stnfs",
-            ]
-        )
-
-        if vfstype in specialFSes:
-            match_on = ["name"]
-        else:
-            match_on = ["dev"]
-    else:
-        match_on = [match_on]
-
-    # generate entry and criteria objects, handle invalid keys in match_on
-    entry_ip = _FileSystemsEntry.from_line(entry_args, kwargs)
-    try:
-        criteria = entry_ip.pick(match_on)
-
-    except KeyError:
-
-        def filterFn(key):
-            return key not in _FileSystemsEntry.compatibility_keys
-
-        invalid_keys = filter(filterFn, match_on)
-        raise CommandExecutionError(f'Unrecognized keys in match_on: "{invalid_keys}"')
-
-    # parse file, use ret to cache status
-    if not os.path.isfile(config):
-        raise CommandExecutionError(f'Bad config file "{config}"')
-
-    # read in block of filesystem, block starts with '/' till empty line
-    try:
-        fsys_filedict = _filesystems(config, False)
-        for fsys_view in fsys_filedict.items():
-            if criteria.match(fsys_view):
-                ret = "present"
-                if entry_ip.match(fsys_view) or not_change:
-                    view_lines.append(fsys_view)
-                else:
-                    ret = "change"
-                    kv = entry_ip["name"]
-                    view_lines.append((kv, entry_ip))
-            else:
-                view_lines.append(fsys_view)
-
-    except OSError as exc:
-        raise CommandExecutionError(f"Couldn't read from {config}: {exc}")
-
-    # add line if not present or changed
-    if ret is None:
-        for dict_view in entry_ip.dict_from_entry().items():
-            view_lines.append(dict_view)
-        ret = "new"
-
-    if ret != "present":  # ret in ['new', 'change']:
-        try:
-            with salt.utils.files.fopen(config, "wb") as ofile:
-                # The line was changed, commit it!
-                for fsys_view in view_lines:
-                    entry = fsys_view[1]
-                    list_strgs = _FileSystemsEntry.dict_to_list_lines(entry)
-                    ofile.writelines(salt.utils.data.encode(list_strgs))
-
-        except OSError:
-            raise CommandExecutionError(f"File not writable {config}")
-        except Exception as exc:
-            raise CommandExecutionError(f"set_filesystems error exception {exc}")
-
-    return ret
-
-
-def rm_filesystems(name, device, config="/etc/filesystems"):
-    """
-    .. versionadded:: 2018.3.3
-
-    Remove the mount point from the filesystems
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' mount.rm_filesystems /mnt/foo /dev/sdg
-    """
-    modified = False
-    view_lines = []
-
-    if "AIX" not in __grains__["kernel"]:
-        return modified
-
-    criteria = _FileSystemsEntry(name=name, dev=device)
-    try:
-        fsys_filedict = _filesystems(config, False)
-        for fsys_view in fsys_filedict.items():
-            try:
-                if criteria.match(fsys_view):
-                    modified = True
-                else:
-                    view_lines.append(fsys_view)
-
-            except _FileSystemsEntry.ParseError:
-                view_lines.append(fsys_view)
-
-    except OSError as exc:
-        raise CommandExecutionError(f"Couldn't read from {config}: {exc}")
-
-    if modified:
-        try:
-            with salt.utils.files.fopen(config, "wb") as ofile:
-                for fsys_view in view_lines:
-                    entry = fsys_view[1]
-                    list_strgs = _FileSystemsEntry.dict_to_list_lines(entry)
-                    ofile.writelines(salt.utils.data.encode(list_strgs))
-        except OSError as exc:
-            raise CommandExecutionError(f"Couldn't write to {config}: {exc}")
-        except Exception as exc:
-            raise CommandExecutionError(f"rm_filesystems error exception {exc}")
-
-    return modified
 
 
 def get_mount_from_path(path):
