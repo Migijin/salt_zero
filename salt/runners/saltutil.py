@@ -101,11 +101,6 @@ def sync_all(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
     )
-    ret["tokens"] = sync_eauth_tokens(
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )
     ret["serializers"] = sync_serializers(
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
@@ -528,37 +523,6 @@ def sync_roster(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
     return salt.utils.extmods.sync(
         __opts__,
         "roster",
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )[0]
-
-
-def sync_eauth_tokens(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
-    """
-    .. versionadded:: 2018.3.0
-
-    Sync eauth token modules from ``salt://_tokens`` to the master
-
-    saltenv : base
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt-run saltutil.sync_eauth_tokens
-    """
-    return salt.utils.extmods.sync(
-        __opts__,
-        "tokens",
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,

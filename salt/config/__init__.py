@@ -1619,6 +1619,9 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
 
 
 def _validate_local_roots(opts):
+    for key in ("eauth_tokens", "eauth_tokens.cache_driver", "pillar.cache_driver"):
+        if opts.get(key) not in (None, "localfs"):
+            raise salt.exceptions.SaltConfigurationError(f"{key} requires localfs")
     for key, driver in (("cache", "localfs"), ("keys.cache_driver", "localfs_key")):
         if opts.get(key, driver) != driver:
             raise salt.exceptions.SaltConfigurationError(f"{key} requires {driver}")

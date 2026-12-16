@@ -70,7 +70,6 @@ SALT_INTERNAL_LOADERS_PATHS = (
     str(SALT_BASE_PATH / "spm" / "pkgfiles"),
     str(SALT_BASE_PATH / "states"),
     str(SALT_BASE_PATH / "thorium"),
-    str(SALT_BASE_PATH / "tokens"),
     str(SALT_BASE_PATH / "tops"),
     str(SALT_BASE_PATH / "utils"),
     str(SALT_BASE_PATH / "wheel"),
@@ -940,22 +939,6 @@ def serializers(opts, loaded_base_name=None):
         _module_dirs(opts, "serializers"),
         opts,
         tag="serializers",
-        loaded_base_name=loaded_base_name,
-    )
-
-
-def eauth_tokens(opts, loaded_base_name=None):
-    """
-    Returns the tokens modules
-    :param dict opts: The Salt options dictionary
-    :param str loaded_base_name: The imported modules namespace when imported
-                                 by the salt loader.
-    :returns: LazyLoader instance, with only token backends present in the keyspace
-    """
-    return LazyLoader(
-        _module_dirs(opts, "tokens"),
-        opts,
-        tag="tokens",
         loaded_base_name=loaded_base_name,
     )
 

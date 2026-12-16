@@ -1,5 +1,6 @@
 import os
 import pwd
+import secrets
 import signal
 import socket
 import subprocess
@@ -15,6 +16,7 @@ import salt.utils.mount
 import salt.utils.pkg.deb
 import yaml
 
+import salt.auth
 import salt.client
 import salt.config
 import salt.key
@@ -32,6 +34,7 @@ def exercise(root: Path, children: list) -> None:
         {"file_roots": {"dev": [str(root)]}},
         {"cluster_id": "demo"},
         {"order_masters": True},
+        {"eauth_tokens.cache_driver": "rediscluster"},
         {"cache": "mmap_cache"},
         {"fileserver_backend": ["gitfs"]},
     ):
@@ -134,6 +137,15 @@ blocked:
     config = str(master / "master")
     options = salt.config.master_config(config)
     from salt.utils.resource_registry import get_registry
+
+    with salt.auth.LoadAuth({**options, "external_auth": {"pam": {}}}) as auth:
+        token = secrets.token_hex(32)
+        record = {"eauth": "pam", "name": "fixture", "expire": time.time() + 60}
+        auth.cache.store("tokens", token, record, expires=60)
+        assert auth.authenticate_token({"token": token}) == record
+        auth.cache.store("tokens", token, {**record, "expire": 1})
+        assert not auth.authenticate_token({"token": token})
+        assert token not in auth.list_tokens()
 
     registry = get_registry(options)
     registry.register_minion("fixture", {"vm": ["old"], "disk": ["a"]})
