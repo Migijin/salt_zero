@@ -194,18 +194,11 @@ def _virtual(osdata):
             if ret["retcode"] > 0:
                 # systemd-detect-virt always returns > 0 on non-virtualized
                 # systems
-                # prtdiag only works in the global zone, skip if it fails
-                if (
-                    salt.utils.platform.is_windows()
-                    or "systemd-detect-virt" in cmd
-                    or "prtdiag" in cmd
-                ):
+                if command == "systemd-detect-virt":
                     continue
                 failed_commands.add(command)
                 continue
         except salt.exceptions.CommandExecutionError:
-            if salt.utils.platform.is_windows():
-                continue
             failed_commands.add(command)
             continue
 
@@ -894,31 +887,11 @@ def os_data():
 
 
 def hostname():
-    """
-    Return fqdn, hostname, domainname
-
-    .. note::
-        On Windows the ``domain`` grain may refer to the dns entry for the host
-        instead of the Windows domain to which the host is joined. It may also
-        be empty if not a part of any domain. Refer to the ``windowsdomain``
-        grain instead
-    """
-    # This is going to need some work
-    # Provides:
-    #   fqdn
-    #   host
-    #   domain
+    """Return the fully qualified name, host and DNS domain."""
     global __FQDN__
     grains = {}
-
     if __FQDN__ is None:
         __FQDN__ = salt.utils.network.get_fqhostname()
-
-    # On some distros (notably FreeBSD) if there is no hostname set
-    # salt.utils.network.get_fqhostname() will return None.
-    # In this case we punt and log a message at error level, but force the
-    # hostname and domain to be localhost.localdomain
-    # Otherwise we would stacktrace below
     if __FQDN__ is None:  # still!
         log.error(
             "Having trouble getting a hostname.  Does this machine have its hostname"
@@ -972,7 +945,7 @@ def dns():
     """
     # Provides:
     #   dns
-    if salt.utils.platform.is_windows() or "proxyminion" in __opts__:
+    if salt.utils.platform.is_windows():
         return {}
 
     if os.path.exists("/run/systemd/resolve/resolv.conf"):

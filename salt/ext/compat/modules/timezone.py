@@ -8,7 +8,6 @@ import os
 import re
 
 import salt.utils.files
-import salt.utils.hashutils
 import salt.utils.itertools
 import salt.utils.path
 import salt.utils.platform

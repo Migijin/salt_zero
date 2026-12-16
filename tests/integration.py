@@ -9,9 +9,12 @@ import tempfile
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import salt.grains.core
 import salt.modules.aptpkg
+import salt.modules.kmod
+import salt.utils.extmods
 import salt.states.pkg
 import salt.utils.mount
 import salt.utils.platform
@@ -36,6 +39,7 @@ def exercise(root: Path, children: list) -> None:
     assert salt.utils.dateutils.date_cast("1040814000").timestamp() == 1040814000
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
+        {"multimaster": True},
         {"cluster_id": "demo"},
         {"beacons": {"demo": {}}},
         {"engines": ["demo"]},
@@ -50,6 +54,19 @@ def exercise(root: Path, children: list) -> None:
         except salt.exceptions.SaltConfigurationError:
             continue
         raise AssertionError(f"unsupported setting accepted: {setting}")
+    try:
+        salt.utils.extmods.sync({}, "modules", saltenv="base,dev")
+    except salt.exceptions.SaltConfigurationError:
+        pass
+    else:
+        raise AssertionError("multi-environment extension sync accepted")
+    with patch("salt.utils.path.which", side_effect=lambda name: name):
+        assert (
+            salt.modules.kmod._get_modules_conf()
+            == "/etc/modules-load.d/salt_managed.conf"
+        )
+    with patch("salt.utils.path.which", return_value=None):
+        assert salt.modules.kmod._get_modules_conf() == "/etc/modules"
     user = pwd.getpwuid(os.getuid()).pw_name
     states = root / "states"
     pillar = root / "pillar"
@@ -257,6 +274,7 @@ blocked:
         }
         grains = call("one", "grains.items")["one"]
         assert grains["os"] == grains["os_family"] == "Debian"
+        assert grains["fqdn"] and grains["host"]
         assert grains["kernel"] == "Linux" and grains["osmajorrelease"] == 13
         assert grains["osrelease"] == "13" and grains["oscodename"] == "trixie"
         assert (
