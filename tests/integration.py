@@ -47,7 +47,8 @@ def exercise(root: Path, children: list) -> None:
         path.mkdir()
     (pillar / "top.sls").write_text("base:\n  'one':\n    - private\n")
     (pillar / "private.sls").write_text("marker: synthetic\n")
-    (states / "top.sls").write_text("base:\n  '*':\n    - example\n")
+    (states / "top.sls").write_text("include:\n  - assignments\n")
+    (states / "assignments.sls").write_text("base:\n  '*':\n    - example\n")
     target = root / "output"
     (states / "source").write_text("{{ pillar['marker'] }}\n")
     (states / "example.sls").write_text(f"""

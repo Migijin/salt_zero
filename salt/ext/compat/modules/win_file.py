@@ -74,7 +74,6 @@ from salt.modules.file import (
 from salt.modules.file import normpath as normpath_
 from salt.modules.file import (
     pardir,
-    patch,
     path_exists_glob,
     prepend,
     psed,
@@ -194,7 +193,6 @@ if salt.utils.platform.is_windows():
         list_backups_dir = namespaced_function(list_backups_dir, globals())
         normpath_ = namespaced_function(normpath_, globals())
         _assert_occurrence = namespaced_function(_assert_occurrence, globals())
-        patch = namespaced_function(patch, globals())
 
 log = logging.getLogger(__name__)
 
