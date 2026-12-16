@@ -1292,7 +1292,7 @@ class PubServer(tornado.tcpserver.TCPServer):
         so the client + its Tornado ``IOStream`` + the stream's
         ``_read_buffer`` / ``_write_buffer`` bytearrays stay pinned
         indefinitely.  Under sustained subscribe / disconnect churn (e.g.
-        rest_cherrypy request handlers, salt CLI invocations, engines
+        salt CLI invocations
         that create-and-drop ``MasterEvent`` instances) this drove a
         7500-socket / 150 GB RSS accumulation on a 3008.2
         ``EventPublisher`` process observed over 24 h uptime.  This

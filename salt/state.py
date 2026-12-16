@@ -4756,9 +4756,7 @@ class BaseHighState:
 
 
 # The stack of active HighState objects during a state run is kept per
-# execution context rather than on the class, so concurrent runs -- e.g.
-# reactor orchestrations rendered in parallel reactor worker threads -- each
-# get their own stack instead of corrupting a shared class-level list
+# execution context so concurrent runs each have their own stack.
 # (#63056). This mirrors salt.loader's loader_ctxvar.
 if contextvars is not None:
     _active_highstates = contextvars.ContextVar("salt_active_highstates")

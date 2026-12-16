@@ -28,15 +28,13 @@ def _sanitize_master_id(master):
     """
     Return a filesystem-safe identifier for a master.
 
-    In multimaster, each Minion has its own opts["master"] string. The string
+    The configured master address
     may contain characters (``:`` for host:port, ``/`` for IPv6 zone ids, etc.)
     that are not valid in path components on every OS we support — Windows
     in particular rejects ``:`` in filenames.
     """
     if master is None:
         return "_default"
-    if isinstance(master, (list, tuple)):
-        master = ",".join(str(m) for m in master)
     master = str(master)
     if not master:
         return "_default"

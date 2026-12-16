@@ -32,7 +32,6 @@ import salt.config
 import salt.defaults.events
 import salt.payload
 import salt.runner
-import salt.state
 import salt.utils.args
 import salt.utils.event
 import salt.utils.extmods
@@ -47,7 +46,6 @@ import salt.wheel
 from salt.exceptions import (
     CommandExecutionError,
     SaltInvocationError,
-    SaltRenderError,
     SaltReqTimeoutError,
 )
 
@@ -76,27 +74,6 @@ except AttributeError:
 
 log = logging.getLogger(__name__)
 
-TOP_ENVS_CKEY = "saltutil._top_file_envs"
-
-
-def _get_top_file_envs():
-    """
-    Get all environments from the top file
-    """
-    try:
-        return __context__[TOP_ENVS_CKEY]
-    except KeyError:
-        with salt.state.HighState(__opts__, initial_pillar=__pillar__.value()) as st_:
-            try:
-                top = st_.get_top()
-                if top:
-                    envs = list(st_.top_matches(top).keys()) or "base"
-                else:
-                    envs = "base"
-            except SaltRenderError as exc:
-                raise CommandExecutionError(f"Unable to render top file(s): {exc}")
-        __context__[TOP_ENVS_CKEY] = envs
-        return envs
 
 
 def _clear_grains_cache():
@@ -120,10 +97,6 @@ def _sync(form, saltenv=None, extmod_whitelist=None, extmod_blacklist=None):
     """
     Sync the given directory in the given environment
     """
-    if saltenv is None:
-        saltenv = _get_top_file_envs()
-    if isinstance(saltenv, str):
-        saltenv = saltenv.split(",")
     ret, touched = salt.utils.extmods.sync(
         __opts__,
         form,
@@ -216,12 +189,7 @@ def sync_modules(
     Sync execution modules from ``salt://_modules`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for execution modules to sync. If no top
-        files are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -256,8 +224,6 @@ def sync_modules(
     .. code-block:: bash
 
         salt '*' saltutil.sync_modules
-        salt '*' saltutil.sync_modules saltenv=dev
-        salt '*' saltutil.sync_modules saltenv=base,dev
     """
     ret = _sync("modules", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -274,12 +240,7 @@ def sync_states(
     Sync state modules from ``salt://_states`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for state modules to sync. If no top
-        files are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available states on the minion. This refresh
@@ -297,8 +258,6 @@ def sync_states(
     .. code-block:: bash
 
         salt '*' saltutil.sync_states
-        salt '*' saltutil.sync_states saltenv=dev
-        salt '*' saltutil.sync_states saltenv=base,dev
     """
     ret = _sync("states", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -380,12 +339,7 @@ def sync_resources(
     and re-register them with the master.
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for resource modules to sync. If no top
-        files are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, signal the minion to re-discover its managed resources
@@ -404,7 +358,6 @@ def sync_resources(
     .. code-block:: bash
 
         salt '*' saltutil.sync_resources
-        salt '*' saltutil.sync_resources saltenv=base,dev
     """
     ret = _sync("resources", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -425,12 +378,7 @@ def sync_grains(
     Sync grains modules from ``salt://_grains`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for grains modules to sync. If no top
-        files are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules and recompile
@@ -452,8 +400,6 @@ def sync_grains(
     .. code-block:: bash
 
         salt '*' saltutil.sync_grains
-        salt '*' saltutil.sync_grains saltenv=dev
-        salt '*' saltutil.sync_grains saltenv=base,dev
     """
     ret = _sync("grains", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -471,12 +417,7 @@ def sync_renderers(
     Sync renderers from ``salt://_renderers`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for renderers to sync. If no top files
-        are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -494,8 +435,6 @@ def sync_renderers(
     .. code-block:: bash
 
         salt '*' saltutil.sync_renderers
-        salt '*' saltutil.sync_renderers saltenv=dev
-        salt '*' saltutil.sync_renderers saltenv=base,dev
     """
     ret = _sync("renderers", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -512,12 +451,7 @@ def sync_returners(
     Sync returners from ``salt://_returners`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for returners to sync. If no top files
-        are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -535,7 +469,6 @@ def sync_returners(
     .. code-block:: bash
 
         salt '*' saltutil.sync_returners
-        salt '*' saltutil.sync_returners saltenv=dev
     """
     ret = _sync("returners", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -549,15 +482,10 @@ def sync_matchers(
     """
     .. versionadded:: 2019.2.0
 
-    Sync engine modules from ``salt://_matchers`` to the minion
+    Sync matcher modules from ``salt://_matchers`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for engines to sync. If no top files are
-        found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -575,7 +503,6 @@ def sync_matchers(
     .. code-block:: bash
 
         salt '*' saltutil.sync_matchers
-        salt '*' saltutil.sync_matchers saltenv=base,dev
     """
     ret = _sync("matchers", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -590,12 +517,7 @@ def sync_output(
     Sync outputters from ``salt://_output`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for outputters to sync. If no top files
-        are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -613,8 +535,6 @@ def sync_output(
     .. code-block:: bash
 
         salt '*' saltutil.sync_output
-        salt '*' saltutil.sync_output saltenv=dev
-        salt '*' saltutil.sync_output saltenv=base,dev
     """
     ret = _sync("output", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -634,12 +554,7 @@ def sync_utils(
     Sync utility modules from ``salt://_utils`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for utility modules to sync. If no top
-        files are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -657,8 +572,6 @@ def sync_utils(
     .. code-block:: bash
 
         salt '*' saltutil.sync_utils
-        salt '*' saltutil.sync_utils saltenv=dev
-        salt '*' saltutil.sync_utils saltenv=base,dev
     """
     ret = _sync("utils", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -675,12 +588,7 @@ def sync_serializers(
     Sync serializers from ``salt://_serializers`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for serializer modules to sync. If no top
-        files are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -698,8 +606,6 @@ def sync_serializers(
     .. code-block:: bash
 
         salt '*' saltutil.sync_serializers
-        salt '*' saltutil.sync_serializers saltenv=dev
-        salt '*' saltutil.sync_serializers saltenv=base,dev
     """
     ret = _sync("serializers", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -740,12 +646,7 @@ def sync_log_handlers(
     Sync log handlers from ``salt://_log_handlers`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for log handlers to sync. If no top files
-        are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -763,8 +664,6 @@ def sync_log_handlers(
     .. code-block:: bash
 
         salt '*' saltutil.sync_log_handlers
-        salt '*' saltutil.sync_log_handlers saltenv=dev
-        salt '*' saltutil.sync_log_handlers saltenv=base,dev
     """
     ret = _sync("log_handlers", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -809,7 +708,6 @@ def sync_pillar(
     .. code-block:: bash
 
         salt '*' saltutil.sync_pillar
-        salt '*' saltutil.sync_pillar saltenv=dev
     """
     if __opts__["file_client"] != "local":
         raise CommandExecutionError(
@@ -834,18 +732,7 @@ def sync_tops(
     Sync master tops from ``salt://_tops`` to the minion.
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for master tops to sync. If no top files
-        are found, then the ``base`` environment will be synced.
-
-    refresh : True
-        Refresh this module's cache containing the environments from which
-        extension modules are synced when ``saltenv`` is not specified.
-        This refresh will be performed even if no new master tops are synced.
-        Set to ``False`` to prevent this refresh.
+        Only the base environment is supported.
 
     extmod_whitelist : None
         comma-separated list of modules to sync
@@ -862,14 +749,11 @@ def sync_tops(
     .. code-block:: bash
 
         salt '*' saltutil.sync_tops
-        salt '*' saltutil.sync_tops saltenv=dev
     """
     if __opts__["file_client"] != "local":
         raise CommandExecutionError(
             "Master top modules can only be synced to masterless minions"
         )
-    if refresh:
-        __context__.pop(TOP_ENVS_CKEY, None)
     return _sync("tops", saltenv, extmod_whitelist, extmod_blacklist)
 
 
@@ -882,12 +766,7 @@ def sync_executors(
     Sync executors from ``salt://_executors`` to the minion
 
     saltenv
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-        If not passed, then all environments configured in the :ref:`top files
-        <states-top>` will be checked for log handlers to sync. If no top files
-        are found, then the ``base`` environment will be synced.
+        Only the base environment is supported.
 
     refresh : True
         If ``True``, refresh the available execution modules on the minion.
@@ -905,8 +784,6 @@ def sync_executors(
     .. code-block:: bash
 
         salt '*' saltutil.sync_executors
-        salt '*' saltutil.sync_executors saltenv=dev
-        salt '*' saltutil.sync_executors saltenv=base,dev
     """
     ret = _sync("executors", saltenv, extmod_whitelist, extmod_blacklist)
     if refresh:
@@ -975,8 +852,6 @@ def sync_all(
     .. code-block:: bash
 
         salt '*' saltutil.sync_all
-        salt '*' saltutil.sync_all saltenv=dev
-        salt '*' saltutil.sync_all saltenv=base,dev
         salt '*' saltutil.sync_all extmod_whitelist={'modules': ['custom_module']}
     """
     log.debug("Syncing all")

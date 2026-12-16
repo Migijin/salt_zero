@@ -110,18 +110,7 @@ VALID_OPTS = immutabletypes.freeze(
         # The fingerprint of the master key may be specified to increase security. Generate
         # a master fingerprint with `salt-key -F master`
         "master_finger": str,
-        # Deprecated in 2019.2.0. Use 'random_master' instead.
-        # Do not remove! Keep as an alias for usability.
-        "master_shuffle": bool,
-        # When in multi-master mode, temporarily remove a master from the list if a connection
-        # is interrupted and try another master in the list.
         "master_alive_interval": int,
-        # When in multi-master failover mode, fail back to the first master in the list if it's back
-        # online.
-        "master_failback": bool,
-        # When in multi-master mode, and master_failback is enabled ping the top master with this
-        # interval.
-        "master_failback_interval": int,
         # The name of the signing key-pair
         "master_sign_key_name": str,
         # Sign the master auth-replies with a cryptographic signature of the masters public key.
@@ -751,9 +740,6 @@ VALID_OPTS = immutabletypes.freeze(
         "master_tries": int,
         # Never give up when trying to authenticate to a master
         "auth_safemode": bool,
-        # Selects a random master when starting a minion up in multi-master mode or
-        # when starting a minion with salt-call. ``master`` must be a list.
-        "random_master": bool,
         # An upper bound for the amount of time for a minion to sleep before attempting to
         # reauth after a restart.
         "random_reauth_delay": int,
@@ -911,9 +897,6 @@ VALID_OPTS = immutabletypes.freeze(
         "minion_data_cache_events": bool,
         # Enable calling ssh minions from the salt master
         "enable_ssh_minions": bool,
-        # Allow raw_shell option when using the ssh
-        # client via the Salt API
-        "netapi_allow_raw_shell": bool,
         # Enable clients in the Salt API
         "netapi_enable_clients": list,
         "disabled_requisites": (str, list),
@@ -981,10 +964,7 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "source_publish_port": 0,
         "master_port": 4506,
         "master_finger": "",
-        "master_shuffle": False,
         "master_alive_interval": 0,
-        "master_failback": False,
-        "master_failback_interval": 0,
         "verify_master_pubkey_sign": False,
         "sign_pub_messages": False,
         "always_verify_signature": False,
@@ -1186,7 +1166,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "master_tries": _MASTER_TRIES,
         "master_tops_first": False,
         "auth_safemode": False,
-        "random_master": False,
         "restart_on_error": False,
         "ping_interval": 0,
         "username": None,
@@ -1532,7 +1511,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "auth_events_pend_autosign_grains": False,
         "minion_data_cache_events": True,
         "enable_ssh_minions": False,
-        "netapi_allow_raw_shell": False,
         "fips_mode": False,
         "use_os_truststore": False,
         "detect_remote_minions": False,
@@ -1580,19 +1558,12 @@ def _validate_local_roots(opts):
 
 
 def _normalize_roots(file_roots):
-    """
-    Normalize file or pillar roots.
-    """
-    for saltenv, dirs in file_roots.items():
-        normalized_saltenv = str(saltenv)
-        if normalized_saltenv != saltenv:
-            file_roots[normalized_saltenv] = file_roots.pop(saltenv)
-        if not isinstance(dirs, (list, tuple)):
-            file_roots[normalized_saltenv] = []
-        file_roots[normalized_saltenv] = _expand_glob_path(
-            file_roots[normalized_saltenv]
-        )
-    return file_roots
+    if not file_roots:
+        return {}
+    if set(file_roots) != {"base"}:
+        raise salt.exceptions.SaltConfigurationError("Only base roots are supported")
+    dirs = file_roots["base"]
+    return {"base": _expand_glob_path(dirs) if isinstance(dirs, (list, tuple)) else []}
 
 
 def _validate_pillar_roots(pillar_roots):
@@ -2451,7 +2422,10 @@ def _adjust_log_file_override(overrides, default_log_file):
 
 
 def _reject_retired_services(opts):
-    for key in ("beacons", "reactor", "engines", "thorium_roots"):
+    for key in (
+        "beacons", "reactor", "engines", "thorium_roots", "multimaster",
+        "master_shuffle", "master_failback", "master_failback_interval", "random_master",
+    ):
         if opts.get(key):
             raise salt.exceptions.SaltConfigurationError(f"Unsupported service option {key}")
 
@@ -2477,23 +2451,8 @@ def apply_minion_config(
     if "grains" in opts and not isinstance(opts["grains"], dict):
         opts["grains"] = {}
 
-    if "environment" in opts:
-        if opts["saltenv"] is not None:
-            log.warning(
-                "The 'saltenv' and 'environment' minion config options "
-                "cannot both be used. Ignoring 'environment' in favor of "
-                "'saltenv'."
-            )
-            # Set environment to saltenv in case someone's custom module is
-            # refrencing __opts__['environment']
-            opts["environment"] = opts["saltenv"]
-        else:
-            log.warning(
-                "The 'environment' minion config option has been renamed "
-                "to 'saltenv'. Using %s as the 'saltenv' config value.",
-                opts["environment"],
-            )
-            opts["saltenv"] = opts["environment"]
+    if "environment" in opts and opts.get("saltenv") is None:
+        opts["saltenv"] = opts["environment"]
 
     _validate_local_roots(opts)
     if opts.get("master_type") not in ("str", "disable") or not isinstance(opts.get("master"), str):
@@ -2976,9 +2935,7 @@ def client_config(path, env_var="SALT_CLIENT_CONFIG", defaults=None, profile=Non
             "auth_tries": 7,
             "auth_events": False,
             "master_tries": 1,
-            "random_master": False,
             "master_type": "str",
-            "master_shuffle": False,
             "verify_master_pubkey_sign": False,
             "always_verify_signature": False,
             "master_sign_key_name": "master_sign",
