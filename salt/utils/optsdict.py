@@ -1,45 +1,14 @@
-"""
-OptsDict: Copy-on-write dictionary optimized for Salt's opts pattern.
-
-This module provides a memory-efficient alternative to copy.deepcopy(opts)
-by implementing true copy-on-write semantics at the key level, with full
-mutation tracking for future unwinding.
-
-Key Features:
-- Only duplicates data for keys that are actually mutated
-- Tracks all mutations with stack traces for auditing
-- Provides reports to identify unwinding opportunities
-- Maintains dict interface for backward compatibility
-- Thread-safe for concurrent access
-
-Example:
-    >>> base_opts = {'grains': {...}, 'pillar': {...}, 'test': False}
-    >>> child = OptsDict(base_opts)
-    >>> child['test'] = True  # Only 'test' is copied, grains/pillar shared
-    >>> child.get_mutation_report()
-    {
-        'test': {
-            'mutated_by': ['salt.utils.state.get_sls_opts:211'],
-            'mutation_count': 1,
-            'original_value': False,
-            'current_value': True
-        }
-    }
-"""
+"""Copy-on-write configuration with isolated child changes and shared reads."""
 
 from __future__ import annotations
 
 import copy
-import logging
-import sys
 import threading
-import traceback
 import weakref
 from typing import Any
 
 NamedLoaderContext = None
 
-log = logging.getLogger(__name__)
 
 
 class _DeletedKey:
@@ -280,140 +249,6 @@ class ListProxy(list):
 # isinstance checks. This ensures compatibility with Salt code that uses isinstance(x, dict).
 
 
-class MutationTracker:
-    """
-    Tracks mutations to OptsDict keys for auditing and future unwinding.
-
-    For each mutated key, we track:
-    - Where the mutation happened (file, line, function)
-    - When it happened (order of mutations)
-    - What the original value was
-    - How many times it's been mutated
-    """
-
-    def __init__(self, track_mutations: bool = True, max_stack_depth: int = 10):
-        self.track_mutations = track_mutations
-        self.max_stack_depth = max_stack_depth
-        self._lock = threading.RLock()
-        if track_mutations:
-            self._mutations: dict[str, dict[str, Any]] = {}
-            self._mutation_order: list[str] = []
-        else:
-            # Don't allocate data structures if tracking is disabled
-            self._mutations = None
-            self._mutation_order = None
-
-    def record_mutation(self, key: str, original_value: Any, new_value: Any):
-        """
-        Record a mutation of a key with stack trace.
-
-        Args:
-            key: The opts key being mutated
-            original_value: The original value before mutation
-            new_value: The new value being set
-        """
-        if not self.track_mutations:
-            return
-
-        with self._lock:
-            # Capture stack trace
-            stack = traceback.extract_stack(limit=self.max_stack_depth)
-            # Filter out frames from this file
-            stack = [frame for frame in stack if "optsdict.py" not in frame.filename]
-
-            # Format stack trace for readability
-            caller_info = []
-            for frame in stack[-3:]:  # Last 3 frames (most relevant)
-                caller_info.append(f"{frame.filename}:{frame.lineno} in {frame.name}")
-
-            if key not in self._mutations:
-                # First mutation of this key
-                self._mutations[key] = {
-                    "original_value": original_value,
-                    "current_value": new_value,
-                    "mutation_count": 1,
-                    "first_mutation_stack": caller_info,
-                    "all_mutations": [caller_info],
-                    "mutation_sequence": [new_value],
-                }
-                self._mutation_order.append(key)
-            else:
-                # Subsequent mutation
-                self._mutations[key]["mutation_count"] += 1
-                self._mutations[key]["current_value"] = new_value
-                self._mutations[key]["all_mutations"].append(caller_info)
-                self._mutations[key]["mutation_sequence"].append(new_value)
-
-    def get_mutation_report(self, verbose: bool = False) -> dict[str, Any]:
-        """
-        Generate a report of all mutations.
-
-        Args:
-            verbose: If True, include full mutation history
-
-        Returns:
-            Dictionary containing mutation statistics and details
-        """
-        if not self.track_mutations:
-            return {}
-
-        with self._lock:
-            if not verbose:
-                # Concise report
-                return {
-                    key: {
-                        "mutation_count": info["mutation_count"],
-                        "first_mutated_at": info["first_mutation_stack"],
-                        "original_value_type": type(info["original_value"]).__name__,
-                        "current_value_type": type(info["current_value"]).__name__,
-                    }
-                    for key, info in self._mutations.items()
-                }
-            else:
-                # Full report with history
-                return copy.deepcopy(self._mutations)
-
-    def get_hotspot_keys(self, min_mutations: int = 2) -> list[str]:
-        """
-        Identify keys that are frequently mutated (hotspots).
-
-        These are candidates for being designed as mutable from the start.
-
-        Args:
-            min_mutations: Minimum mutation count to be considered a hotspot
-
-        Returns:
-            List of keys sorted by mutation count (descending)
-        """
-        with self._lock:
-            hotspots = [
-                (key, info["mutation_count"])
-                for key, info in self._mutations.items()
-                if info["mutation_count"] >= min_mutations
-            ]
-            return [
-                key for key, _ in sorted(hotspots, key=lambda x: x[1], reverse=True)
-            ]
-
-    def get_mutation_locations(self) -> dict[str, set[str]]:
-        """
-        Get all unique locations where mutations happen.
-
-        Returns:
-            Dict mapping location strings to set of keys mutated there
-        """
-        with self._lock:
-            locations = {}
-            for key, info in self._mutations.items():
-                for stack in info["all_mutations"]:
-                    # Use the most recent frame (actual mutation site)
-                    location = stack[-1] if stack else "unknown"
-                    if location not in locations:
-                        locations[location] = set()
-                    locations[location].add(key)
-            return locations
-
-
 class OptsDict(dict):
     """
     Copy-on-write dictionary for Salt opts.
@@ -425,7 +260,6 @@ class OptsDict(dict):
     - Keys are only copied when first mutated
     - Nested structures are handled properly (deep COW)
     - Parent data is shared until modification
-    - Full mutation tracking for auditing
 
     Thread-safe for concurrent reads; writes are serialized per instance.
 
@@ -442,7 +276,6 @@ class OptsDict(dict):
         self,
         base_dict: dict[str, Any] | None = None,
         parent: OptsDict | None = None,
-        track_mutations: bool = False,
         name: str | None = None,
     ):
         """
@@ -451,7 +284,6 @@ class OptsDict(dict):
         Args:
             base_dict: Initial dictionary (for root instance)
             parent: Parent OptsDict to inherit from (for child instances)
-            track_mutations: Enable mutation tracking (disabled by default to save memory)
             name: Optional name for debugging (e.g., "loader:states", "state:highstate")
         """
         # Initialize dict parent WITHOUT data (we handle storage ourselves)
@@ -466,14 +298,6 @@ class OptsDict(dict):
         # a DictProxy/ListProxy on every read of the same mutable value.
         # Invalidated on __setitem__/__delitem__/COW (id changes).
         self._proxy_cache: dict[str, tuple[Any, int]] = {}
-
-        # Mutation tracking
-        if parent and parent._tracker:
-            # Inherit parent's tracker
-            self._tracker = parent._tracker
-        else:
-            # Root instance - create new tracker
-            self._tracker = MutationTracker(track_mutations=track_mutations)
 
     def _ensure_lock(self) -> threading.RLock:
         """
@@ -507,18 +331,10 @@ class OptsDict(dict):
         track_mutations: bool = False,
         name: str | None = None,
     ) -> OptsDict:
-        """
-        Create a root OptsDict from a regular dictionary.
-
-        Args:
-            base_dict: Dictionary to wrap
-            track_mutations: Enable mutation tracking (disabled by default to save memory)
-            name: Optional name for debugging
-
-        Returns:
-            New root OptsDict instance
-        """
-        return cls(base_dict=base_dict, track_mutations=track_mutations, name=name)
+        """Keep the second argument for pickles written by earlier masters."""
+        if track_mutations:
+            raise ValueError("Configuration mutation tracing is unsupported")
+        return cls(base_dict=base_dict, name=name)
 
     def _get_from_parent_chain(self, key: str) -> tuple[bool, Any]:
         """
@@ -600,34 +416,8 @@ class OptsDict(dict):
         return proxy
 
     def __setitem__(self, key: str, value: Any):
-        """
-        Set item with copy-on-write semantics.
-
-        On first write to a key:
-        1. Record the mutation
-        2. Copy only that key's value to local dict
-        3. Store new value
-        """
+        """Store overrides locally and invalidate the previous value's proxy."""
         with self._ensure_lock():
-            # Get original value for tracking
-            try:
-                original_value = self[key]
-                is_mutation = True
-            except KeyError:
-                original_value = None
-                is_mutation = False
-
-            # Check if this is the first mutation of this key
-            if is_mutation and key not in self._local:
-                # First mutation - record it
-                self._tracker.record_mutation(key, original_value, value)
-            elif key in self._local:
-                # Subsequent mutation of already-local key
-                self._tracker.record_mutation(key, original_value, value)
-
-            # Invalidate any cached proxy for this key: the underlying value
-            # is changing, so a re-read must not hand back a proxy pointing
-            # at the stale target.
             self._proxy_cache.pop(key, None)
             # Store the value locally
             self._local[key] = value
@@ -917,119 +707,6 @@ class OptsDict(dict):
 
     # OptsDict-specific methods
 
-    def get_mutation_report(self, verbose: bool = False) -> dict[str, Any]:
-        """
-        Get report of all mutations across this OptsDict hierarchy.
-
-        Args:
-            verbose: Include full mutation history
-
-        Returns:
-            Dictionary with mutation statistics
-        """
-        return self._tracker.get_mutation_report(verbose=verbose)
-
-    def get_local_keys(self) -> set[str]:
-        """Return set of keys that have been mutated locally."""
-        with self._ensure_lock():
-            return set(self._local.keys())
-
-    def get_shared_keys(self) -> set[str]:
-        """Return set of keys that are shared from parent/base."""
-        with self._ensure_lock():
-            all_keys = set(self)
-            local_keys = self.get_local_keys()
-            return all_keys - local_keys
-
-    def get_root(self) -> OptsDict:
-        """
-        Get the root OptsDict instance.
-
-        Walks up the parent chain to find the root (the OptsDict with no parent).
-        Useful when you need to set a value that should be visible to all children.
-
-        Returns:
-            The root OptsDict instance
-        """
-        root = self
-        while root._parent is not None:
-            root = root._parent
-        return root
-
-    def set_shared(self, key: str, value: Any):
-        """
-        Set a value on the root OptsDict so all children can see it.
-
-        This is useful for setting shared configuration values (like grains, pillar)
-        that need to be visible to all loaders/children, not just the current instance.
-
-        Args:
-            key: The configuration key to set
-            value: The value to set
-
-        Example:
-            opts.set_shared("grains", grains_data)  # All children can now see grains
-        """
-        root = self.get_root()
-        root[key] = value
-
-    def get_memory_stats(self) -> dict[str, Any]:
-        """
-        Estimate memory usage statistics.
-
-        Returns:
-            Dict with local size, shared size, etc.
-        """
-        with self._ensure_lock():
-            import sys
-
-            local_size = sum(
-                sys.getsizeof(k) + sys.getsizeof(v) for k, v in self._local.items()
-            )
-
-            return {
-                "name": self._name,
-                "local_keys_count": len(self._local),
-                "shared_keys_count": len(self.get_shared_keys()),
-                "total_keys_count": len(self),
-                "local_size_bytes": local_size,
-                "local_size_mb": local_size / (1024 * 1024),
-            }
-
-    def log_mutation_summary(self, logger: logging.Logger | None = None):
-        """
-        Log a summary of mutations for debugging.
-
-        Args:
-            logger: Logger to use (defaults to module logger)
-        """
-        logger = logger or log
-        stats = self.get_memory_stats()
-
-        logger.info(
-            "OptsDict[%s] memory stats: %d local keys (%.2f MB), %d shared keys",
-            self._name,
-            stats["local_keys_count"],
-            stats["local_size_mb"],
-            stats["shared_keys_count"],
-        )
-
-        if self._tracker.track_mutations:
-            report = self.get_mutation_report(verbose=False)
-            if report:
-                logger.info("OptsDict[%s] mutations:", self._name)
-                for key, info in report.items():
-                    logger.info(
-                        "  - %s: %d mutations, first at %s",
-                        key,
-                        info["mutation_count"],
-                        (
-                            info["first_mutated_at"][-1]
-                            if info["first_mutated_at"]
-                            else "unknown"
-                        ),
-                    )
-
     def __deepcopy__(self, memo):
         """
         Support for copy.deepcopy().
@@ -1081,19 +758,6 @@ class OptsDict(dict):
 
         return True
 
-    def _sync_underlying_dict(self):
-        """
-        Sync the underlying dict storage with our custom storage.
-
-        This is needed for JSON serialization and other operations that
-        bypass our custom __iter__() and use C-level dict iteration.
-        """
-        with self._ensure_lock():
-            # Clear and repopulate the underlying dict
-            dict.clear(self)
-            for key in self:
-                dict.__setitem__(self, key, self[key])
-
     def __reduce_ex__(self, protocol):
         """
         Custom pickle support for dict subclass.
@@ -1113,47 +777,13 @@ class OptsDict(dict):
         )
 
     def mutate_key(self, key, new_value):
-        """
-        Update a key in place to preserve cached references.
-
-        This method replaces the pattern of:
-            opts[key] = new_dict  # Creates NEW dict, breaks cached references
-
-        With:
-            new_dict = ...
-            opts.mutate_key(key, new_dict)  # Mutates SAME dict, preserves references
-
-        Why this matters:
-        - Loaders cache references to opts["grains"], opts["pillar"], etc.
-        - When we replace opts[key] = new_dict, cached refs become stale
-        - By mutating in place (clear + update), we preserve object identity
-        - Cached references continue to see updates
-
-        Args:
-            key: The key to update (e.g., "grains", "pillar")
-            new_value: The new value to set
-
-        Example:
-            # Instead of:
-            opts["grains"] = salt.loader.grains(opts)  # BREAKS cached refs
-
-            # Use:
-            new_grains = salt.loader.grains(opts)
-            opts.mutate_key("grains", new_grains)  # PRESERVES cached refs
-        """
-        # Ensure new_value is not None
-        if new_value is None:
-            # If setting to None, just use regular assignment
-            self[key] = new_value
-            return
-
-        # Check if key exists and both old and new values are dicts
-        if key in self and isinstance(self[key], dict) and isinstance(new_value, dict):
-            # Mutate in place to preserve object identity
-            self[key].clear()
-            self[key].update(new_value)
+        """Preserve references held by the loader when refreshing a mapping."""
+        current = self.get(key)
+        if isinstance(current, dict) and isinstance(new_value, dict):
+            if current is not new_value:
+                current.clear()
+                current.update(new_value)
         else:
-            # Initial creation or non-dict value - regular assignment is fine
             self[key] = new_value
 
     def __repr__(self) -> str:
@@ -1164,83 +794,6 @@ class OptsDict(dict):
                 f"local_keys={len(self._local)}, "
                 f"total_keys={len(self)})"
             )
-
-
-def mutate_opts_key(opts, key, new_value):
-    """
-    Update an opts key in place to preserve cached references.
-
-    .. deprecated:: 3008.0
-        Prefer using the instance method: ``opts.mutate_key(key, value)``
-        This function is maintained for backwards compatibility.
-
-    This function replaces the pattern of:
-        opts[key] = new_dict  # Creates NEW dict, breaks cached references
-
-    With:
-        new_dict = ...
-        mutate_opts_key(opts, key, new_dict)  # Mutates SAME dict, preserves references
-
-    Args:
-        opts: The opts dict (can be OptsDict or regular dict)
-        key: The key to update (e.g., "grains", "pillar")
-        new_value: The new value to set
-
-    Example:
-        # Preferred (OptsDict instance method):
-        opts.mutate_key("grains", new_grains)
-
-        # Still supported (old):
-        mutate_opts_key(opts, "grains", new_grains)
-    """
-    if isinstance(opts, OptsDict):
-        # Use instance method
-        return opts.mutate_key(key, new_value)
-
-    # Fallback for regular dict (shouldn't happen with new config)
-    if new_value is None:
-        opts[key] = new_value
-        return
-
-    if key in opts and isinstance(opts[key], dict) and isinstance(new_value, dict):
-        opts[key].clear()
-        opts[key].update(new_value)
-    else:
-        opts[key] = new_value
-
-
-def generate_global_mutation_report(include_locations: bool = True) -> str:
-    """
-    Generate a global report of all mutations across all OptsDict instances.
-
-    This is useful for identifying patterns and unwinding opportunities.
-
-    Args:
-        include_locations: Include mutation location analysis
-
-    Returns:
-        Formatted report string
-    """
-    # Note: This would require tracking all OptsDict instances globally
-    # For now, this is a placeholder for the concept
-    # Could be implemented with a global registry
-
-    report_lines = [
-        "=" * 80,
-        "OptsDict Global Mutation Report",
-        "=" * 80,
-        "",
-        "This report shows all opts mutations across the Salt minion instance.",
-        "Use this to identify unwinding opportunities and refactoring targets.",
-        "",
-    ]
-
-    # TODO: Implement global tracking
-    report_lines.append(
-        "(Not implemented yet - call get_mutation_report() on individual instances)"
-    )
-
-    return "\n".join(report_lines)
 
 
 # Global mapping from source dict id() to its OptsDict root

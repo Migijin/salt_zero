@@ -34,6 +34,7 @@ import salt.utils.dateutils
 import salt.utils.extmods
 import salt.utils.minions
 import salt.utils.platform
+from salt.utils.optsdict import OptsDict
 
 
 def exercise(root: Path, children: list) -> None:
@@ -200,6 +201,12 @@ blocked:
     ):
         assert not hasattr(module, "__path__")
         assert pickle.loads(pickle.dumps(cls)) is cls
+    parent = OptsDict.from_dict({"grains": {"os": "Debian"}}, False, "parent")
+    child = OptsDict.from_parent(parent)
+    child["grains"]["os"] = "Ubuntu"
+    assert parent["grains"]["os"] == "Debian"
+    restored = pickle.loads(pickle.dumps(child))
+    assert restored["grains"]["os"] == "Ubuntu"
     plugins = root / "plugins"
     pillar_dir = plugins / "pillar"
     pillar_dir.mkdir(parents=True)
