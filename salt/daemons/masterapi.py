@@ -469,13 +469,13 @@ class RemoteFuncs:
             opts=self.opts,
             listen=False,
         )
-        self.ckminions = salt.utils.minions.CkMinions.factory(opts)
+        self.ckminions = salt.utils.minions.CkMinions(opts)
         # Make a client
         self.local = salt.client.get_local_client(mopts=self.opts)
         # Create the master minion to access the external job cache
         self.mminion = salt.minion.MasterMinion(self.opts, states=False, rend=False)
         self.__setup_fileserver()
-        self.cache = salt.cache.factory(opts)
+        self.cache = salt.cache.Cache(opts)
 
     def __setup_fileserver(self):
         """
@@ -606,7 +606,7 @@ class RemoteFuncs:
             match_type = "pillar_exact"
         if match_type.lower() == "compound":
             match_type = "compound_pillar_exact"
-        checker = salt.utils.minions.CkMinions.factory(self.opts)
+        checker = salt.utils.minions.CkMinions(self.opts)
         _res = checker.check_minions(load["tgt"], match_type, greedy=False)
         minions = _res["minions"]
         minion_side_acl = {}  # Cache minion-side ACL
@@ -1115,7 +1115,7 @@ class LocalFuncs:
         # Make a client
         self.local = salt.client.get_local_client(mopts=self.opts)
         # Make an minion checker object
-        self.ckminions = salt.utils.minions.CkMinions.factory(opts)
+        self.ckminions = salt.utils.minions.CkMinions(opts)
         # Make an Auth object
         self.loadauth = salt.auth.LoadAuth(opts)
         # Stand up the master Minion to access returner data

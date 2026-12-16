@@ -22,7 +22,7 @@ import salt.utils.files
 import salt.utils.kinds
 import salt.utils.stringutils
 import salt.utils.user
-from salt.utils.decorators import cached_property
+from functools import cached_property
 
 log = logging.getLogger(__name__)
 
@@ -666,7 +666,7 @@ class Key:
             preserve_minions.update(val)
 
         # we use a new cache instance here as we dont want the key cache
-        cache = salt.cache.factory(self.opts)
+        cache = salt.cache.Cache(self.opts)
 
         for bank in ["grains", "pillar"]:
             clist = set(cache.list(bank))

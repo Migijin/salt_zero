@@ -16,7 +16,6 @@ import salt.utils.path
 import salt.utils.url
 import salt.utils.versions
 from salt.utils.args import get_function_argspec as _argspec
-from salt.utils.decorators import ensure_unicode_args
 
 log = logging.getLogger(__name__)
 
@@ -772,7 +771,6 @@ class Fileserver:
 
         return ret
 
-    @ensure_unicode_args
     def file_list(self, load):
         """
         Return a list of files from the dominant environment
@@ -795,7 +793,6 @@ class Fileserver:
         ret = [f for f in ret if _matches_prefix(f, load.get("prefix", ""))]
         return sorted(ret)
 
-    @ensure_unicode_args
     def file_list_emptydirs(self, load):
         """
         List all emptydirs in the given environment
@@ -818,7 +815,6 @@ class Fileserver:
         ret = [f for f in ret if _matches_prefix(f, load.get("prefix", ""))]
         return sorted(ret)
 
-    @ensure_unicode_args
     def dir_list(self, load):
         """
         List all directories in the given environment
@@ -841,7 +837,6 @@ class Fileserver:
         ret = [f for f in ret if _matches_prefix(f, load.get("prefix", ""))]
         return sorted(ret)
 
-    @ensure_unicode_args
     def symlink_list(self, load):
         """
         Return a list of symlinked files and dirs

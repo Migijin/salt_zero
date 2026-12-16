@@ -93,7 +93,7 @@ def bare_resource_id_in_minion_data_cache(opts, resource_id, cache=None):
     try:
         import salt.cache  # noqa: PLC0415
 
-        grains_cache = cache if cache is not None else salt.cache.factory(opts)
+        grains_cache = cache if cache is not None else salt.cache.Cache(opts)
         try:
             g_keys = grains_cache.list("grains")
         except Exception:  # pylint: disable=broad-except

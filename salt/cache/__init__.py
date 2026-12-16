@@ -12,13 +12,9 @@ import salt.config
 import salt.loader
 import salt.syspaths
 from salt.exceptions import SaltCacheError
-from salt.utils.decorators import cached_property
+from functools import cached_property
 
 log = logging.getLogger(__name__)
-
-
-def factory(opts, **kwargs):
-    return Cache(opts, **kwargs)
 
 
 class Cache:
@@ -99,28 +95,18 @@ class Cache:
         return list from the first function will be the only argument for the
         second function.
         """
-        expire_seconds = kwargs.get("expire", 86400)  # 1 day
-
         updated = self.updated(bank, key)
-        update_cache = False
-        if updated is None:
-            update_cache = True
-        else:
-            if int(time.time()) - updated > expire_seconds:
-                update_cache = True
-
         data = self.fetch(bank, key)
-
-        if not data or update_cache is True:
-            if loop_fun is not None:
-                data = []
-                items = fun(**kwargs)
-                for item in items:
-                    data.append(loop_fun(item))
-            else:
-                data = fun(**kwargs)
-            self.store(bank, key, data)
-
+        if (
+            data
+            and updated is not None
+            and int(time.time()) - updated <= kwargs.get("expire", 86400)
+        ):
+            return data
+        data = fun(**kwargs)
+        if loop_fun is not None:
+            data = [loop_fun(item) for item in data]
+        self.store(bank, key, data)
         return data
 
     def store(self, bank, key, data, expires=None):
@@ -169,13 +155,9 @@ class Cache:
         Store multiple ``(key, data)`` pairs in a single bank.
 
         """
-        if isinstance(items, dict):
-            pairs = list(items.items())
-        else:
-            pairs = list(items)
-        for key, data in pairs:
+        pairs = items.items() if isinstance(items, dict) else items
+        for key, data in list(pairs):
             self.store(bank, key, data, expires=expires)
-
 
     def fetch(self, bank, key):
         """
@@ -201,15 +183,9 @@ class Cache:
         fun = f"{self.driver}.fetch"
         ret = self.modules[fun](bank, key, **self.kwargs)
 
-        # handle fallback if necessary
-        if isinstance(ret, dict) and set(ret.keys()) == {"data", "_expires"}:
-            now = datetime.datetime.now().astimezone().timestamp()
-            if ret["_expires"] > now:
-                return ret["data"]
-            else:
-                return {}
-        else:
-            return ret
+        if isinstance(ret, dict) and ret.keys() == {"data", "_expires"}:
+            return ret["data"] if ret["_expires"] > time.time() else {}
+        return ret
 
     def updated(self, bank, key):
         """
@@ -373,3 +349,7 @@ class Cache:
                 and raw["_expires"] <= now
             ):
                 self.modules[flush](bank, key, **self.kwargs)
+
+
+# Preserve the public constructor spelling for external callers.
+factory = Cache

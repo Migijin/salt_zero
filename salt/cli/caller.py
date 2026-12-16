@@ -33,19 +33,7 @@ log = logging.getLogger(__name__)
 
 
 class Caller:
-    """
-    Factory class to create salt-call callers for different transport
-    """
-
-    @staticmethod
-    def factory(opts, **kwargs):
-        return ZeroMQCaller(opts, **kwargs)
-
-
-class BaseCaller:
-    """
-    Base class for caller transports
-    """
+    """Run salt-call commands through the local minion loader."""
 
     def __init__(self, opts):
         """
@@ -397,8 +385,7 @@ class BaseCaller:
                 continue
             if fun not in loader:
                 results[rid] = (
-                    f"Function '{fun}' is not supported for resource "
-                    f"type '{rtype}'."
+                    f"Function '{fun}' is not supported for resource type '{rtype}'."
                 )
                 continue
             token = _loader_ctx.resource_ctxvar.set(resource)
@@ -550,18 +537,6 @@ class BaseCaller:
                     if not all(value.get(k, True) for k in ("result", "success")):
                         return salt.defaults.exitcodes.EX_GENERIC
         return salt.defaults.exitcodes.EX_OK
-
-
-class ZeroMQCaller(BaseCaller):
-    """
-    Object to wrap the calling of local salt modules for the salt-call command
-    """
-
-    def __init__(self, opts):  # pylint: disable=useless-super-delegation
-        """
-        Pass in the command line options
-        """
-        super().__init__(opts)
 
     def return_pub(self, ret):
         """

@@ -115,7 +115,7 @@ class SaltCall(salt.utils.parsers.SaltCallOptionParser):
             if not salt.utils.verify.check_user(self.config["user"]):
                 self.exit(salt.defaults.exitcodes.EX_NOUSER)
 
-        caller = salt.cli.caller.Caller.factory(self.config)
+        caller = salt.cli.caller.Caller(self.config)
 
         if self.options.doc:
             caller.print_docs()
