@@ -101,6 +101,15 @@ blocked:
             opts.update(
                 id=name,
                 module_dirs=[str(extensions)],
+                mine_functions={"grains.get": ["os"]},
+                schedule={
+                    "marker": {
+                        "function": "file.touch",
+                        "args": [str(directory / "ran")],
+                        "seconds": 5,
+                        "return_job": False,
+                    }
+                },
                 master="127.0.0.1",
                 master_port=24506,
                 acceptance_wait_time=1,
@@ -171,6 +180,15 @@ blocked:
         keys.accept(match="two")
         wait_for(lambda: call("two", "test.ping") == {"two": True})
         print("authentication passed")
+        wait_for(lambda: (root / "one" / "ran").exists())
+        assert call("one", "mine.update") == {"one": True}
+        wait_for(
+            lambda: (
+                call("two", "mine.get", "one", "grains.get")
+                == {"two": {"one": "Debian"}}
+            )
+        )
+        print("scheduler and mine passed")
         assert call("*", "pillar.get", "marker", "missing") == {
             "one": "**********",
             "two": "**********",

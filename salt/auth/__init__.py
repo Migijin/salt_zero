@@ -64,9 +64,8 @@ class LoadAuth:
         self.auth = salt.loader.auth(opts)
         self.tokens = salt.loader.eauth_tokens(opts)
         self._ckminions = ckminions
-        tokens_cluster_id = opts["eauth_tokens.cluster_id"] or opts["cluster_id"]
         self.cache = salt.cache.factory(
-            opts, driver=opts["eauth_tokens.cache_driver"], cluster_id=tokens_cluster_id
+            opts, driver=opts["eauth_tokens.cache_driver"]
         )
 
     @cached_property

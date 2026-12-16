@@ -83,8 +83,6 @@ def init_kwargs(kwargs):
 
     if "pki_dir" in kwargs:
         pki_dir = kwargs["pki_dir"]
-    elif __opts__.get("cluster_id"):
-        pki_dir = __opts__["cluster_pki_dir"]
     else:
         pki_dir = __opts__["pki_dir"]
 

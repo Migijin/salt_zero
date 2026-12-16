@@ -65,36 +65,6 @@ def _get_crypticle(opts, key_string, key_size=192, serial=0):
         return salt.crypt.Crypticle(opts, key_string, key_size, serial)
 
 
-def _cluster_is_ready(opts):
-    """
-    Return ``True`` if this master may serve minion/CLI requests.
-
-    The "cluster" in the name reflects *where* this gate matters
-    (3008.x master clusters); the gate is invoked on every master.
-    Solo and topology-only masters always pass through — they are
-    not in a Raft quorum and have nothing to wait on.
-
-    For 3008.x master-cluster members this returns ``True`` only
-    after the Raft ``MembershipStateMachine`` has committed a
-    CONFIG entry listing this node as a voter and
-    ``SMaster.secrets["cluster_ready"]["event"]`` has been set.
-
-    A topology-only master sets ``cluster_id`` but no
-    ``cluster_peers``; it is not in a Raft cluster and the readiness
-    check should pass through.
-    """
-    if not opts.get("cluster_id"):
-        return True
-    if not opts.get("cluster_peers"):
-        return True
-    import salt.master  # pylint: disable=import-outside-toplevel
-
-    entry = salt.master.SMaster.secrets.get("cluster_ready")
-    if entry is None:
-        return False
-    return entry["event"].is_set()
-
-
 def _transport_has_builtin_router(transport):
     """
     Return ``True`` when *transport*'s ``pre_fork`` already starts a process
@@ -192,8 +162,6 @@ class ReqServerChannel:
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return salt.master.SMaster.secrets["cluster_aes"]["secret"].value
         return salt.master.SMaster.secrets["aes"]["secret"].value
 
     async def _record_presence(self, id_):
@@ -256,19 +224,6 @@ class ReqServerChannel:
         # key.  ``cluster_aes`` is used as the HKDF salt so a
         # cluster-wide aes rotation rotates every derived session key
         # in lockstep.  See ``Crypticle.derive_session_key``.
-        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
-            cluster_aes = salt.master.SMaster.secrets["cluster_aes"]["secret"].value
-            cached = self.sessions.get(minion)
-            if cached is not None and cached[0] == cluster_aes:
-                return cached[1]
-            cluster_pem_bytes = (
-                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
-            ).read_bytes()
-            key = salt.crypt.Crypticle.derive_session_key(
-                cluster_pem_bytes, cluster_aes, minion
-            )
-            self.sessions[minion] = (cluster_aes, key)
-            return key
 
         now = time.time()
         path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion
@@ -495,12 +450,6 @@ class ReqServerChannel:
             # never hit this branch (``_cluster_is_ready`` short-circuits true),
             # so the sentinel in practice only fires from clustered masters,
             # but the client-side handling does not need to distinguish.
-            if not _cluster_is_ready(self.opts):
-                log.debug(
-                    "Cluster not ready yet -- deferring request from %s",
-                    payload.get("load", {}).get("id", "unknown"),
-                )
-                return {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
 
             # Take the payload_handler function that was registered when we created the channel
             # and call it, returning control to the caller until it completes
@@ -597,8 +546,6 @@ class ReqServerChannel:
         import salt.master
 
         key = "aes"
-        if self.opts.get("cluster_id", None):
-            key = "cluster_aes"
 
         if (
             salt.master.SMaster.secrets[key]["secret"].value
@@ -645,10 +592,7 @@ class ReqServerChannel:
         tok = payload["load"].pop("tok", None)
         id_ = payload["load"].get("id", None)
         if tok is not None and id_ is not None:
-            if "cluster_id" in self.opts and self.opts["cluster_id"]:
-                pki_dir = self.opts["cluster_pki_dir"]
-            else:
-                pki_dir = self.opts.get("pki_dir", "")
+            pki_dir = self.opts.get("pki_dir", "")
             # Try the minions pub dir first, then clients -- remote CLI
             # clients share the AES channel but their keys live under
             # ``pki_dir/clients`` (see salt.cache.localfs_key).
@@ -878,8 +822,6 @@ class PoolRoutingChannel:
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return salt.master.SMaster.secrets["cluster_aes"]["secret"].value
         return salt.master.SMaster.secrets["aes"]["secret"].value
 
     def session_key(self, minion):
@@ -890,19 +832,6 @@ class PoolRoutingChannel:
         # ``cluster.pem`` (master-only) salted by ``cluster_aes`` so
         # isolated-FS peers agree without replicating the sessions
         # directory and no minion can derive a peer minion's key.
-        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
-            cluster_aes = salt.master.SMaster.secrets["cluster_aes"]["secret"].value
-            cached = self.sessions.get(minion)
-            if cached is not None and cached[0] == cluster_aes:
-                return cached[1]
-            cluster_pem_bytes = (
-                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
-            ).read_bytes()
-            key = salt.crypt.Crypticle.derive_session_key(
-                cluster_pem_bytes, cluster_aes, minion
-            )
-            self.sessions[minion] = (cluster_aes, key)
-            return key
 
         now = time.time()
         path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion
@@ -939,8 +868,6 @@ class PoolRoutingChannel:
         of the worker
         """
         key = "aes"
-        if self.opts.get("cluster_id", None):
-            key = "cluster_aes"
 
         if (
             salt.master.SMaster.secrets[key]["secret"].value
@@ -1417,9 +1344,6 @@ class PoolRoutingChannel:
             )
 
             # Block non-_auth requests until this node is a committed Raft voter.
-            if cmd != "_auth" and not _cluster_is_ready(self.opts):
-                log.debug("Cluster not ready yet -- deferring %s request", cmd)
-                return {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
 
             if pool_name not in self.pool_clients:
                 log.error(
@@ -1534,8 +1458,6 @@ class PubServerChannel:
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return salt.master.SMaster.secrets["cluster_aes"]["secret"].value
         return salt.master.SMaster.secrets["aes"]["secret"].value
 
     def __getstate__(self):
@@ -1703,8 +1625,7 @@ class PubServerChannel:
 
     def wrap_payload(self, load):
         payload = {"enc": "aes"}
-        if not self.opts.get("cluster_id", None):
-            load["serial"] = salt.master.SMaster.get_serial()
+        load["serial"] = salt.master.SMaster.get_serial()
         crypticle = _get_crypticle(self.opts, self.aes_key)
         payload["load"] = crypticle.dumps(load)
         if self.opts["sign_pub_messages"]:

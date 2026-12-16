@@ -128,12 +128,6 @@ VALID_OPTS = immutabletypes.freeze(
         # The fingerprint of the master key may be specified to increase security. Generate
         # a master fingerprint with `salt-key -F master`
         "master_finger": str,
-        # Cluster ID of the master this minion is currently connected to.
-        # Populated by the auth-response hook when
-        # ``topology_push_cluster_grain`` is enabled on the master side;
-        # exposed to the minion as a grain for targeting across a
-        # topology.  Empty string means "no cluster / standalone master".
-        "master_cluster_id": str,
         # Deprecated in 2019.2.0. Use 'random_master' instead.
         # Do not remove! Keep as an alias for usability.
         "master_shuffle": bool,
@@ -200,235 +194,10 @@ VALID_OPTS = immutabletypes.freeze(
         "pki_dir": str,
         # A unique identifier for this daemon
         "id": str,
-        # When defined we operate this master as a part of a cluster.
-        "cluster_id": str,
-        # Defines the other masters in the cluster.
-        "cluster_peers": list,
-        # Use this location instead of pki dir for cluster. This allows users
-        # to define where minion keys and the cluster private key will be
-        # stored.
-        "cluster_pki_dir": (type(None), str),
-        # The port required to be open for a master cluster to properly function
-        "cluster_pool_port": int,
-        # Optional SHA-256 hex fingerprint of the shared cluster public key.
-        # When set, a joining master rejects any discover-reply whose
-        # ``cluster_pub`` does not hash to this value. See the ``cluster_secret``
-        # docs and the master-cluster tutorial for the trust model.
-        "cluster_pub_fingerprint": (type(None), str),
-        # Shared pre-shared string that authenticates a master joining an
-        # existing cluster at runtime.
-        "cluster_secret": (type(None), str),
-        # When True, cluster masters do NOT share ``cluster_pki_dir`` /
-        # ``cachedir`` between members.  In this mode keys.cache_driver
-        # defaults to mmap_key (so cache files are deterministic per-bank
-        # and can be sync'd as opaque blobs) and joining masters request a
-        # bulk state-sync from an existing peer before becoming Raft voters.
-        "cluster_isolated_filesystem": bool,
-        # Receiver-side founder-wait window applied by the unified
-        # cluster-key propagation state machine
-        # (``salt/channel/_cluster_key_state.py``).  When a master in
-        # BOOTSTRAP state for ``cluster_aes`` or ``cluster.pem`` receives
-        # a join-reply whose sender is NOT the designated cluster founder,
-        # it defers the install for up to this many seconds to give the
-        # founder's reply time to arrive.  Past the window the receiver
-        # commits to whichever non-founder install lands next (with a
-        # WARN) so a founder-dead late-joiner can still converge.  A
-        # value of ``0.0`` disables the window (any first arrival wins
-        # BOOTSTRAP commit).  See reviewer tweak T-1 in
-        # ``agents/reports/design-unified-cluster-key-propagation-reviewer.md``.
-        "cluster_bootstrap_founder_wait_s": float,
-        # Master switch for cross-master cache replication at the
-        # ``salt.cache.Cache`` facade.  When True (the default when
-        # ``cluster_id`` is set and ``cluster_isolated_filesystem`` is True)
-        # every ``cache.store()`` and ``cache.store_many()`` call fans
-        # out the write to every peer master in the cluster so each
-        # peer's local cachedir converges on the same state.  Peers
-        # with a shared filesystem (``cluster_isolated_filesystem:
-        # False``) don't need the fan-out -- they already see each
-        # other's writes on disk / in mmap.
-        "cluster_cache_replication": (bool, type(None)),
-        # Per-bank routing mode for cache writes on a clustered master.
-        # The value is a dict ``{bank_name: "ring" | "replicate" |
-        # "none"}``.  Banks (or bank prefixes -- longest-prefix match
-        # on ``/``) that aren't listed default to ``"replicate"``
-        # (N-of-N fan-out to every peer).  ``"ring"`` delegates the
-        # write to the HashRing owner (today's
-        # ``cluster/peer/delegate-write`` path -- 1-of-N).  ``"none"``
-        # skips replication entirely and is used for banks that own
-        # their own replication transport (Raft log, state-sync
-        # chunks).  The default-merged entries ``{"jobs": "ring",
-        # "cluster/consensus": "none", "cluster/state_sync": "none"}``
-        # preserve today's job-return behaviour and keep Raft/state-sync
-        # out of the cache-facade fan-out.
-        "cluster_cache_routing": dict,
-        # Maximum number of ``(key, data)`` pairs packed into a single
-        # ``cluster/runner/delegate_cache_write`` event for
-        # ``cache.store_many`` batched replication.  Larger batches
-        # amortise the per-event cost but bloat the msgpack payload;
-        # 1024 fits comfortably under typical bus payload budgets for
-        # grain-shaped records and keeps catch-up latency bounded when
-        # a peer is behind.
-        "cluster_cache_replicate_batch_size": int,
-        # Sender-side handshake gate on cross-master cache replication.
-        # When True (the default) the publish daemon consults its
-        # ``_discover_replies`` / ``peer_keys`` state before fanning a
-        # ``delegate-cache-write`` / ``delegate-resource-register-write``
-        # out to a peer; peers that have not completed the cluster
-        # discover/join handshake are skipped (they catch up via the
-        # join-time state-sync stream + subsequent write churn).  Without
-        # this gate a bootstrap-race on slow runners causes the sender
-        # to ship cluster_aes-encrypted events to peers that haven't
-        # installed cluster_aes yet; the receiver's decrypt fails
-        # loudly but the write is lost.  Operators can set this False
-        # to restore the pre-gate "always fan out" behaviour (e.g.
-        # for diagnosis of a stuck handshake).
-        "cluster_cache_replicate_require_joined": bool,
-        # Max pending replication events buffered per peer while that
-        # peer is still un-joined.  Oldest entries are dropped once the
-        # cap is exceeded (with a coalesced WARN).  Protects the publish
-        # daemon's RSS when a peer stays un-joined for a long time
-        # during a slow bootstrap.
-        "cluster_cache_replicate_pending_max_events": int,
-        # TTL (seconds) for an entry in the per-peer pending-replication
-        # queue.  Entries older than this are dropped at enqueue + at
-        # flush time with a coalesced INFO/WARN, independent of the
-        # per-peer cap.
-        "cluster_cache_replicate_pending_ttl": float,
-        # Join-time catch-up for replicate-mode cache banks.  When True
-        # (the default when ``cluster_cache_replication`` is True) a
-        # newly-joining master receives every replicate-mode bank's
-        # current contents as chunked state-sync-chunk events before
-        # it applies live delegate-cache-write deltas, so writes that
-        # landed before the join aren't stale on the new peer.
-        # Operators can set this False to accept eventual-consistency
-        # catch-up through natural write churn.  ``None`` is the
-        # "unset" sentinel resolved in ``apply_master_config``.
-        "cluster_state_sync_cache_banks": (bool, type(None)),
-        # TTL (seconds) for abandoned pending-register windows on the
-        # master.  Chunked-register payloads from a minion that crashes
-        # mid-stream (sends chunks ``0..k`` then never sends
-        # ``chunk_final=True``) accumulate per
-        # ``(minion_id, chunk_scope)`` -- bounded by
-        # ``N_minions * N_types`` live entries but unbounded if the
-        # minion crash-loops.  The master sweeps on every chunk arrival
-        # and drops windows with no activity for longer than this TTL,
-        # logging a WARNING naming the minion.
-        "cluster_resource_register_pending_ttl": (int, float),
-        # Maximum number of in-memory Raft log entries before the log
-        # compacts into a snapshot.  ``None`` (the default) disables
-        # compaction -- fine for small clusters but unbounded growth at
-        # scale.  Setting to a positive integer triggers
-        # ``Log.snapshot()`` whenever the log reaches the threshold;
-        # the snapshot envelope (``raft.snapshot.v1``) carries every
-        # registered state machine so membership survives compaction.
-        "cluster_max_log_size": (type(None), int),
-        # Upper bound on the number of voting peers in the cluster Raft
-        # group.  ``None`` (the default) preserves today's behaviour:
-        # every master that joins is promoted to a voter once its log
-        # catches up.  Setting a positive integer caps the voter set;
-        # late joiners that arrive after the cap is hit stay as
-        # non-voting learners indefinitely.  Learners still receive
-        # log replication and cluster events, so they remain useful
-        # for handling minion traffic -- they just don't count toward
-        # election or commit quorum.
-        "cluster_max_voters": (type(None), int),
-        # Auto-replacement of failed voters (Ongaro thesis §6.4 single-server
-        # changes).  When ``cluster_auto_replace_voters`` is True the leader
-        # watches each voter's last_contact timestamp; a voter silent for
-        # ``cluster_voter_timeout`` seconds becomes a candidate for
-        # demotion.  The leader proposes a CONFIG entry moving it to the
-        # learner set; the existing replacement-promotion path then
-        # promotes a caught-up learner to fill the slot, subject to
-        # ``cluster_max_voters``.  ``cluster_min_voters`` is a floor that
-        # refuses demotion if it would shrink the voter set below safety;
-        # ``cluster_demote_cooldown`` blocks immediate re-promotion of a
-        # node that flaps.  Default is opt-in (False) until field-tested.
-        "cluster_voter_health_check_interval": float,
-        "cluster_voter_timeout": float,
-        "cluster_min_voters": int,
-        "cluster_demote_cooldown": float,
-        "cluster_auto_replace_voters": bool,
-        # Periodic retry controls for ``cluster/peer/discover``.  The initial
-        # fire-and-forget discover event in ``salt.master.Master.start`` can
-        # be lost silently if the peer's pool-puller is not yet bound on
-        # port ``cluster_pool_port`` when the event is forwarded.  A non-
-        # founder joining the cluster installs a ``PeriodicCallback`` in
-        # ``MasterPubServerChannel._schedule_discover_retry`` that re-sends
-        # discover every ``cluster_join_discover_retry_interval`` seconds
-        # for peers whose AES key has not yet arrived; the retry cancels
-        # itself as soon as every peer has replied or after
-        # ``cluster_join_discover_retry_timeout`` seconds have elapsed.
-        "cluster_join_discover_retry_interval": (int, float),
-        "cluster_join_discover_retry_timeout": (int, float),
-        # Master-topology opts (see rfcs/master-topology.md "New config
-        # options").  Grouped here next to cluster_* so the two feature
-        # surfaces live together.  ``topology_enabled`` is the master
-        # key; when False every runtime hook short-circuits.  See
-        # ``salt/topology/`` and ``salt/config/topology.py`` for how
-        # the other opts are consumed.
-        "topology_enabled": bool,
-        "topology_peers": list,
-        "topology_event_subscriptions": (type(None), list),
-        "topology_link_port": int,
-        "topology_summary_interval": int,
-        "topology_breadcrumb_grace": int,
-        "topology_breadcrumb_max_age": int,
-        "topology_push_cluster_grain": bool,
         # Mirrors ``auto_accept`` but for cross-master MasterIdentityKey
         # presentation during link setup (see trust-model section of the
         # RFC).
         "auto_accept_masters": bool,
-        # MmapCache sizing for breadcrumb / registry stores (see
-        # salt/utils/mmap_cache.py for shape semantics).
-        "topology_breadcrumb_cache_size": int,
-        "topology_breadcrumb_cache_key_size": int,
-        "topology_registry_cache_size": int,
-        "topology_registry_cache_key_size": int,
-        # Seconds a detaching master waits for in-flight work to drain
-        # before tearing down its links.
-        "topology_detach_quiesce": int,
-        # Grains the summary thread fans out alongside the periodic
-        # topology summary.  Empty list disables the extra fan-out.
-        "topology_summary_grains": list,
-        # topology/pub-ack + topology/pub-complete frame emission.  See
-        # doc/topics/master-topology/rfc-pub-ack-complete.md.  Default-on;
-        # peers running without the opt (or older code) simply don't send
-        # the frames and the originator falls back to the pre-RFC silent-
-        # inference behavior.  No breaking change in mixed deployments.
-        "topology_pub_ack": bool,
-        # Seconds a peer's local-return collector waits before giving up and
-        # emitting topology/pub-complete with its current returned/missed
-        # tallies.  Consumed by Phase 2's completion loop; reserved here
-        # so the config schema is stable across Phase 1/2 releases.
-        "topology_pub_complete_timeout": float,
-        # Phase 1.5: receiver-side emission of topology/pub-complete.  When
-        # True the inbound dispatcher spawns a bounded per-jid collector
-        # that watches salt/job/<jid>/ret/* and emits pub-complete when the
-        # ack'd minion set is drained (or when topology_pub_complete_timeout
-        # fires, whichever comes first).  Default-on; peers running without
-        # emission never fire the frame and the originator falls back to
-        # the pre-RFC silence-mode timeout.
-        "topology_pub_complete_enabled": bool,
-        # Upper bound on concurrent in-flight pub-complete collectors.  Caps
-        # memory under a publish flood; when exceeded new jids skip spawning
-        # with a WARNING log and the originator falls back to --timeout for
-        # those jids.  See RFC pub-ack-complete, Phase 1.5.
-        "topology_pub_complete_max_inflight": int,
-        # Grace window in seconds for pub-ack arrival before relying on
-        # syndic-style silent-inference fallback.  See RFC pub-ack-complete.
-        "topology_wait": float,
-        # Originator-side CLI consumption of topology/pub-ack +
-        # topology/pub-complete.  Default on: CLI exits the wait loop
-        # as soon as every ack'd peer has signaled pub-complete, instead
-        # of always waiting ``--timeout``.  Mixed-deployment safety: a
-        # peer running without ``topology_pub_ack``/``topology_pub_complete_enabled``
-        # never emits; its origin_cluster_id is absent from
-        # ``peers_acked`` and the generic ``--timeout`` branch catches
-        # the fallback -- no hang, no behavior regression vs. a silent
-        # syndic.  Operators can set this False to force the
-        # pre-RFC syndic-style silent-inference behavior.  See RFC
-        # pub-ack-complete, Phase 3 (default flipped 2026-11-04).
-        "topology_pub_ack_consumer": bool,
         # Use a module function to determine the unique identifier. If this is
         # set and 'id' is not set, it will allow invocation of a module function
         # to determine the value of 'id'. For simple invocations without function
@@ -678,8 +447,6 @@ VALID_OPTS = immutabletypes.freeze(
         "permissive_pki_access": bool,
         # The passphrase of the master's private key
         "key_pass": (type(None), str),
-        # The passphrase of the master cluster's private key
-        "cluster_key_pass": (type(None), str),
         # The passphrase of the master's private signing key
         "signing_key_pass": (type(None), str),
         # The path to a directory to pull in configuration file includes
@@ -1039,9 +806,6 @@ VALID_OPTS = immutabletypes.freeze(
         "winrepo_user": str,
         "winrepo_password": str,
         "winrepo_insecure_auth": bool,
-        "winrepo_privkey": str,
-        "winrepo_pubkey": str,
-        "winrepo_passphrase": str,
         "winrepo_refspecs": list,
         # Set a hard limit for the amount of memory modules can consume on a minion.
         "modules_max_memory": int,
@@ -1127,8 +891,6 @@ VALID_OPTS = immutabletypes.freeze(
         "ssh_config_file": str,
         "ssh_merge_pillar": bool,
         "ssh_run_pre_flight": bool,
-        "cluster_mode": bool,
-        "sqlite_queue_dir": str,
         # Instructs the minion to ping its master(s) every n number of minutes. Used
         # primarily as a mitigation technique against minion disconnects.
         "ping_interval": int,
@@ -1322,8 +1084,6 @@ VALID_OPTS = immutabletypes.freeze(
         "signing_algorithm": str,
         # Master publish channel signing
         "publish_signing_algorithm": str,
-        # RSA encryption used for cluster peer-to-peer messages
-        "cluster_encryption_algorithm": str,
         # the cache driver to be used to manage keys for both minion and master
         "keys.cache_driver": (type(None), str),
         "request_server_ttl": int,
@@ -1334,50 +1094,6 @@ VALID_OPTS = immutabletypes.freeze(
         "pillar.cache_driver": (type(None), str),
         # optional cache driver for eauth_tokens cache
         "eauth_tokens.cache_driver": (type(None), str),
-        # eauth tokens cluster id override
-        "eauth_tokens.cluster_id": (type(None), str),
-        # sqlalchemy settings
-        "sqlalchemy.dsn": (type(None), str),
-        "sqlalchemy.drivername": (type(None), str),
-        "sqlalchemy.host": (type(None), str),
-        "sqlalchemy.port": (type(None), int, str),
-        "sqlalchemy.username": (type(None), str),
-        "sqlalchemy.password": (type(None), str),
-        "sqlalchemy.database": (type(None), str),
-        "sqlalchemy.schema": (type(None), str),
-        "sqlalchemy.sslmode": (type(None), str),
-        "sqlalchemy.sslcert": (type(None), str),
-        "sqlalchemy.sslkey": (type(None), str),
-        "sqlalchemy.sslrootcert": (type(None), str),
-        "sqlalchemy.sslcrl": (type(None), str),
-        "sqlalchemy.engine_opts": (type(None), str),
-        "sqlalchemy.disable_connection_pool": bool,
-        "sqlalchemy.ro_dsn": (type(None), str),
-        "sqlalchemy.ro_drivername": (type(None), str),
-        "sqlalchemy.ro_host": (type(None), str),
-        "sqlalchemy.ro_port": (type(None), int, str),
-        "sqlalchemy.ro_username": (type(None), str),
-        "sqlalchemy.ro_password": (type(None), str),
-        "sqlalchemy.ro_database": (type(None), str),
-        "sqlalchemy.ro_schema": (type(None), str),
-        "sqlalchemy.ro_sslmode": (type(None), str),
-        "sqlalchemy.ro_sslcert": (type(None), str),
-        "sqlalchemy.ro_sslkey": (type(None), str),
-        "sqlalchemy.ro_sslrootcert": (type(None), str),
-        "sqlalchemy.ro_sslcrl": (type(None), str),
-        "sqlalchemy.echo": (type(None), bool),
-        "sqlalchemy.slow_query_threshold": (type(None), int, float),
-        "sqlalchemy.slow_connect_threshold": (type(None), int, float),
-        "sqlalchemy.ro_engine_opts": (type(None), str),
-        "sqlalchemy.ro_disable_connection_pool": bool,
-        "sqlalchemy.partman.enabled": bool,
-        "sqlalchemy.partman.schema": (type(None), str),
-        "sqlalchemy.partman.interval": str,
-        "sqlalchemy.partman.jobmon": bool,
-        "sqlalchemy.partman.retention": (type(None), str),
-        "sqlalchemy.term_paths": (type(None), list),
-        "sqlalchemy.term_exclude": list,
-        "sqlalchemy.targeting_timeout": (type(None), int),
         "returner.sqlalchemy.max_retries": (type(None), int),
         "returner.sqlalchemy.retry_delay": (type(None), int),
     }
@@ -1389,7 +1105,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "interface": "0.0.0.0",
         "master": "salt",
         "master_type": "str",
-        "master_cluster_id": "",
         "master_uri_format": "default",
         "source_interface_name": "",
         "source_address": "",
@@ -1595,9 +1310,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "winrepo_user": "",
         "winrepo_password": "",
         "winrepo_insecure_auth": False,
-        "winrepo_privkey": "",
-        "winrepo_pubkey": "",
-        "winrepo_passphrase": "",
         "winrepo_refspecs": _DFLT_REFSPECS,
         "winrepo_depth": 1,
         "pidfile": os.path.join(salt.syspaths.PIDFILE_DIR, "salt-minion.pid"),
@@ -1623,7 +1335,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "master_tops_first": False,
         "auth_safemode": False,
         "random_master": False,
-        "cluster_mode": False,
         "restart_on_error": False,
         "ping_interval": 0,
         "username": None,
@@ -1916,7 +1627,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "verify_env": True,
         "permissive_pki_access": False,
         "key_pass": None,
-        "cluster_key_pass": None,
         "signing_key_pass": None,
         "default_include": "master.d/*.conf",
         "winrepo_dir": os.path.join(salt.syspaths.BASE_FILE_ROOTS_DIR, "win", "repo"),
@@ -1933,9 +1643,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "winrepo_user": "",
         "winrepo_password": "",
         "winrepo_insecure_auth": False,
-        "winrepo_privkey": "",
-        "winrepo_pubkey": "",
-        "winrepo_passphrase": "",
         "winrepo_refspecs": _DFLT_REFSPECS,
         "winrepo_depth": 1,
         "syndic_wait": 5,
@@ -1969,8 +1676,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "ssh_identities_only": False,
         "ssh_log_file": os.path.join(salt.syspaths.LOGS_DIR, "ssh"),
         "ssh_config_file": os.path.join(salt.syspaths.HOME_DIR, ".ssh", "config"),
-        "cluster_mode": False,
-        "sqlite_queue_dir": os.path.join(salt.syspaths.CACHE_DIR, "master", "queues"),
         "cli_summary": False,
         "max_minions": 0,
         "master_sign_key_name": "master_sign",
@@ -2023,125 +1728,18 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "netapi_enable_clients": [],
         "maintenance_interval": 3600,
         "fileserver_interval": 3600,
-        "cluster_id": None,
-        "cluster_peers": [],
-        "cluster_pki_dir": None,
-        "cluster_pool_port": 4520,
-        "cluster_pub_fingerprint": None,
-        "cluster_secret": None,
-        "cluster_isolated_filesystem": False,
-        # Default founder-wait window for the unified cluster-key
-        # propagation state machine.  Reviewer T-1: 2.0s is large
-        # enough to dominate the observed arm64 CI race window
-        # (588ms-12s) without blocking late-joiners when the founder
-        # is dead.  Operators can lower to 0.0 for testing or raise
-        # for slow runners.
-        "cluster_bootstrap_founder_wait_s": 2.0,
-        # ``cluster_cache_replication`` default is resolved in
-        # ``apply_master_config`` because it depends on whether
-        # ``cluster_id`` is configured and whether the deployment is
-        # using an isolated per-master filesystem.  Keep the raw
-        # default here as False (non-clustered masters).
-        # ``None`` is the "unset" sentinel.  ``apply_master_config``
-        # resolves it to True when ``cluster_id`` AND
-        # ``cluster_isolated_filesystem`` are set, else False.
-        # Operators can force True/False explicitly in the master
-        # config.
-        "cluster_cache_replication": None,
-        # Per-bank routing dict; ``"jobs": "ring"`` default is merged
-        # in ``apply_master_config`` so operator overrides can still
-        # expand or override it.  See ``cluster_cache_replication``.
-        "cluster_cache_routing": {},
-        "cluster_cache_replicate_batch_size": 1024,
-        "cluster_cache_replicate_require_joined": True,
-        "cluster_cache_replicate_pending_max_events": 10000,
-        "cluster_cache_replicate_pending_ttl": 300.0,
-        # Join-time cache-bank catch-up default -- resolved in
-        # ``apply_master_config`` to match ``cluster_cache_replication``.
-        "cluster_state_sync_cache_banks": None,
-        # Default pending-register-window TTL mirrors the module
-        # constant :data:`salt.utils.resource_registry.DEFAULT_PENDING_REGISTERS_TTL`
-        # (300 s / 5 min).  Operators sizing clusters with larger
-        # 200K+ registers can increase this if normal per-minion
-        # windows approach the default.
-        "cluster_resource_register_pending_ttl": 300.0,
-        "cluster_max_log_size": None,
-        "cluster_max_voters": None,
-        "cluster_voter_health_check_interval": 1.0,
-        "cluster_voter_timeout": 10.0,
-        "cluster_min_voters": 3,
-        "cluster_demote_cooldown": 60.0,
-        "cluster_auto_replace_voters": False,
-        "cluster_join_discover_retry_interval": 2,
-        "cluster_join_discover_retry_timeout": 60,
-        # Master-topology defaults (see VALID_OPTS block for docs).
-        "topology_enabled": False,
-        "topology_peers": [],
-        "topology_event_subscriptions": None,
-        "topology_link_port": 4521,
-        "topology_summary_interval": 30,
-        "topology_breadcrumb_grace": 30,
-        "topology_breadcrumb_max_age": 600,
-        "topology_push_cluster_grain": True,
         "auto_accept_masters": False,
-        "topology_breadcrumb_cache_size": 1_000_000,
-        "topology_breadcrumb_cache_key_size": 64,
-        "topology_registry_cache_size": 10_000,
-        "topology_registry_cache_key_size": 64,
-        "topology_detach_quiesce": 60,
-        "topology_summary_grains": [],
-        "topology_pub_ack": True,
-        "topology_pub_complete_timeout": 60.0,
-        "topology_pub_complete_enabled": True,
-        "topology_pub_complete_max_inflight": 1024,
-        "topology_wait": 2.0,
-        "topology_pub_ack_consumer": True,
         "features": {},
         "publish_signing_algorithm": "PKCS1v15-SHA1",
-        "cluster_encryption_algorithm": "OAEP-SHA1",
         "keys.cache_driver": "localfs_key",
         "request_server_aes_session": 0,
         "request_server_ttl": 0,
         "minimum_auth_version": 3,
         "pillar.cache_driver": None,
         "eauth_tokens.cache_driver": None,
-        "eauth_tokens.cluster_id": None,
         # XXX Create separate cli config file
         "encryption_algorithm": "OAEP-SHA1",
         "signing_algorithm": "PKCS1v15-SHA1",
-        "sqlalchemy.drivername": None,
-        "sqlalchemy.dsn": None,
-        "sqlalchemy.host": None,
-        "sqlalchemy.port": None,
-        "sqlalchemy.username": None,
-        "sqlalchemy.password": None,
-        "sqlalchemy.database": None,
-        "sqlalchemy.schema": None,
-        "sqlalchemy.engine_opts": None,
-        "sqlalchemy.disable_connection_pool": False,
-        "sqlalchemy.slow_connect_threshold": 1,
-        "sqlalchemy.slow_query_threshold": 1,
-        "sqlalchemy.ro_dsn": None,
-        "sqlalchemy.ro_drivername": None,
-        "sqlalchemy.ro_host": None,
-        "sqlalchemy.ro_port": None,
-        "sqlalchemy.ro_username": None,
-        "sqlalchemy.ro_password": None,
-        "sqlalchemy.ro_database": None,
-        "sqlalchemy.ro_schema": None,
-        "sqlalchemy.ro_engine_opts": None,
-        "sqlalchemy.ro_disable_connection_pool": False,
-        "sqlalchemy.partman.enabled": False,
-        "sqlalchemy.partman.retention": None,
-        # grain and pillar paths with targeting terms; None indexes all paths
-        "sqlalchemy.term_paths": None,
-        # grain and pillar paths left out of targeting terms
-        "sqlalchemy.term_exclude": [],
-        # milliseconds a grain or pillar target may take; 0 disables
-        "sqlalchemy.targeting_timeout": 30000,
-        "sqlalchemy.partman.schema": "pgpartman",
-        "sqlalchemy.partman.interval": "weekly",
-        "sqlalchemy.partman.jobmon": True,
         "returner.sqlalchemy.max_retries": 15,
         "returner.sqlalchemy.retry_delay": 5,
     }
@@ -3304,13 +2902,6 @@ def apply_master_config(overrides=None, defaults=None):
     # operator explicitly set ``cluster_port`` (and not
     # ``cluster_pool_port``), honor their intent by aliasing it across, and
     # warn that the alias will be removed in a future release. See #69877.
-    if "cluster_port" in overrides and "cluster_pool_port" not in overrides:
-        log.warning(
-            "The 'cluster_port' master opt is deprecated and will be "
-            "removed in Argon+1 / Potassium; use 'cluster_pool_port' "
-            "instead."
-        )
-        overrides["cluster_pool_port"] = overrides["cluster_port"]
     if overrides:
         opts.update(overrides)
     # `keep_acl_in_token` will be forced to True when using external authentication
@@ -3394,8 +2985,6 @@ def apply_master_config(overrides=None, defaults=None):
         "autosign_file",
         "autoreject_file",
         "token_dir",
-        "syndic_dir",
-        "sqlite_queue_dir",
         "autosign_grains_dir",
     ]
 
@@ -3413,9 +3002,6 @@ def apply_master_config(overrides=None, defaults=None):
         "enable_ssh_minions", "cluster_cache_replication",
     )):
         raise salt.exceptions.SaltConfigurationError("Only a single master with persistent minions is supported")
-    opts["cluster_cache_replication"] = False
-    opts["cluster_state_sync_cache_banks"] = False
-    opts["cluster_cache_routing"] = {}
 
     # Enabling open mode requires that the value be set to True, and
     # nothing else!
@@ -3490,14 +3076,6 @@ def apply_master_config(overrides=None, defaults=None):
             f"Please specify one of {','.join(salt.crypt.VALID_SIGNING_ALGORITHMS)}."
         )
 
-    if (
-        opts["cluster_encryption_algorithm"]
-        not in salt.crypt.VALID_ENCRYPTION_ALGORITHMS
-    ):
-        raise salt.exceptions.SaltConfigurationError(
-            f"The cluster encryption algorithm '{opts['cluster_encryption_algorithm']}' is not valid. "
-            f"Please specify one of {','.join(salt.crypt.VALID_ENCRYPTION_ALGORITHMS)}."
-        )
 
     salt.features.setup_features(opts)
 

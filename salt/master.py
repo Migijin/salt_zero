@@ -28,8 +28,7 @@ import salt.auth
 import salt.cache
 import salt.channel.server
 import salt.client
-import salt.cluster
-import salt.cluster.healthchecks
+import salt.utils.healthchecks
 import salt.crypt
 import salt.daemons.masterapi
 import salt.defaults.exitcodes
@@ -817,7 +816,7 @@ class Master(SMaster):
         # Wipe stale health-probe sentinels from any previous run before
         # subprocesses come up, so a probe cannot pass on data from the
         # last incarnation.  Failures are logged but non-fatal.
-        salt.cluster.healthchecks.reset_health_dir(self.opts)
+        salt.utils.healthchecks.reset_health_dir(self.opts)
 
         enable_sigusr1_handler()
         enable_sigusr2_handler()
@@ -963,9 +962,7 @@ class Master(SMaster):
         # For cluster masters the readiness sentinel is written from
         # ``MasterPubServerChannel._signal_cluster_ready`` once the
         # founding/promotion CONFIG entry commits.
-        salt.cluster.healthchecks.mark_startup_complete(self.opts)
-        if not salt.cluster.healthchecks.is_clustered(self.opts):
-            salt.cluster.healthchecks.mark_cluster_ready(self.opts)
+        salt.utils.healthchecks.mark_startup_complete(self.opts)
 
         asyncio.run(self._run_with_heartbeat())
 
@@ -996,10 +993,10 @@ class Master(SMaster):
 
     async def _heartbeat_loop(self):
         """Touch the liveness sentinel every ``DEFAULT_ALIVE_INTERVAL`` seconds."""
-        interval = salt.cluster.healthchecks.DEFAULT_ALIVE_INTERVAL
+        interval = salt.utils.healthchecks.DEFAULT_ALIVE_INTERVAL
         while True:
             try:
-                salt.cluster.healthchecks.touch_alive(self.opts)
+                salt.utils.healthchecks.touch_alive(self.opts)
             except Exception:  # pylint: disable=broad-except
                 # Never let a probe-write mishap kill the master.
                 log.exception("healthchecks: heartbeat write failed")
@@ -1843,10 +1840,7 @@ class AESFuncs(TransportMethods):
         )
         self.__setup_fileserver()
         self.masterapi = salt.daemons.masterapi.RemoteFuncs(opts)
-        if "cluster_id" in self.opts and self.opts["cluster_id"]:
-            self.pki_dir = self.opts["cluster_pki_dir"]
-        else:
-            self.pki_dir = self.opts.get("pki_dir", "")
+        self.pki_dir = self.opts.get("pki_dir", "")
         self.key_cache = salt.cache.Cache(
             self.opts, driver=self.opts["keys.cache_driver"]
         )
@@ -3334,8 +3328,6 @@ class AuthFuncs(TransportMethods):
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return SMaster.secrets["cluster_aes"]["secret"].value
         return SMaster.secrets["aes"]["secret"].value
 
     def session_key(self, minion):
@@ -3350,21 +3342,6 @@ class AuthFuncs(TransportMethods):
         # minion's key.  ``cluster_aes`` as HKDF salt rotates the
         # derived key in lockstep with cluster-wide aes rotation.
         # See ``salt.crypt.Crypticle.derive_session_key``.
-        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
-            cluster_aes = SMaster.secrets["cluster_aes"]["secret"].value
-            with self._sessions_lock:
-                cached = self.sessions.get(minion)
-            if cached is not None and cached[0] == cluster_aes:
-                return cached[1]
-            cluster_pem_bytes = (
-                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
-            ).read_bytes()
-            key = salt.crypt.Crypticle.derive_session_key(
-                cluster_pem_bytes, cluster_aes, minion
-            )
-            with self._sessions_lock:
-                self.sessions[minion] = (cluster_aes, key)
-            return key
 
         now = time.time()
         path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion
@@ -3932,16 +3909,6 @@ class AuthFuncs(TransportMethods):
         # the public key body so peer masters mirror this acceptance into
         # their own pki_dir without sharing a filesystem.  Standalone
         # masters ignore the cross-master path; the event is harmless.
-        if key_persisted and self.opts.get("cluster_id"):
-            await self.event.fire_event_async(
-                {
-                    "result": True,
-                    "act": "accept",
-                    "id": load["id"],
-                    "pub": load["pub"],
-                },
-                salt.utils.event.tagify(prefix="key"),
-            )
 
         pub = None
 
@@ -4497,16 +4464,6 @@ class AuthFuncs(TransportMethods):
                     )
                 else:
                     return {"enc": "clear", "load": {"ret": False}}
-        if key_persisted and self.opts.get("cluster_id"):
-            self.event.fire_event(
-                {
-                    "result": True,
-                    "act": "accept",
-                    "id": load["id"],
-                    "pub": load["pub"],
-                },
-                salt.utils.event.tagify(prefix="key"),
-            )
 
         pub = None
 
@@ -5414,8 +5371,6 @@ class ClearFuncs(TransportMethods):
             return load
         payload = self._prep_pub(minions, jid, clear_load, extra, missing)
 
-        if self.opts.get("order_masters"):
-            payload["auth_list"] = auth_list
 
         # Send it!
         # Copy the payload when firing event for now since it's adding a

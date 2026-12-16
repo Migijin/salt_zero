@@ -145,32 +145,8 @@ class Master(
             os.path.join(self.config["cachedir"], "proc"),
             self.config["sock_dir"],
             self.config["token_dir"],
-            self.config["syndic_dir"],
-            self.config["sqlite_queue_dir"],
         ]
         pki_dir = self.config["pki_dir"]
-        if (
-            self.config["cluster_id"]
-            and self.config["cluster_pki_dir"]
-            # and self.config["cluster_pki_dir"] != self.config["pki_dir"]
-        ):
-            v_dirs.extend(
-                [
-                    self.config["cluster_pki_dir"],
-                    os.path.join(self.config["cluster_pki_dir"], "peers"),
-                    os.path.join(self.config["cluster_pki_dir"], "minions"),
-                    os.path.join(self.config["cluster_pki_dir"], "minions_pre"),
-                    os.path.join(self.config["cluster_pki_dir"], "minions_denied"),
-                    os.path.join(self.config["cluster_pki_dir"], "minions_autosign"),
-                    os.path.join(self.config["cluster_pki_dir"], "minions_rejected"),
-                    os.path.join(self.config["cluster_pki_dir"], "clients"),
-                    os.path.join(self.config["cluster_pki_dir"], "clients_pre"),
-                    os.path.join(self.config["cluster_pki_dir"], "clients_denied"),
-                    os.path.join(self.config["cluster_pki_dir"], "clients_autosign"),
-                    os.path.join(self.config["cluster_pki_dir"], "clients_rejected"),
-                ]
-            )
-            pki_dir = [self.config["pki_dir"], self.config["cluster_pki_dir"]]
 
         verify_env(
             v_dirs,

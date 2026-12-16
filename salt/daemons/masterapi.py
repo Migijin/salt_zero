@@ -379,10 +379,7 @@ class AutoKey:
         """
         Check a keyid for membership in a autosign directory.
         """
-        if self.opts["cluster_id"]:
-            pki_dir = self.opts["cluster_pki_dir"]
-        else:
-            pki_dir = self.opts["pki_dir"]
+        pki_dir = self.opts["pki_dir"]
         autosign_dir = os.path.join(pki_dir, "minions_autosign")
 
         # cleanup expired files
@@ -1617,10 +1614,8 @@ class LocalFuncs:
 
         # If we order masters (via a syndic), don't short circuit if no minions
         # are found
-        if not self.opts.get("order_masters"):
-            # Check for no minions
-            if not minions:
-                return {"enc": "clear", "load": {"jid": None, "minions": minions}}
+        if not minions:
+            return {"enc": "clear", "load": {"jid": None, "minions": minions}}
         # Retrieve the jid
         if not load["jid"]:
             fstr = "{}.prep_jid".format(self.opts["master_job_cache"])
