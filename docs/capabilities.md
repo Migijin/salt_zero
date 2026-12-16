@@ -85,3 +85,34 @@ The configuration walk encountered two permission errors. The 13 readable
 configuration files establish positive requirements only. No directories
 were probed with elevated privileges for discovery. Confirm actual
 Windows update and winrepo paths offline. No endpoint census was attempted.
+
+## Phase 1B findings and compatibility limits
+
+* Compound T@ is an observed top-file requirement. Resource extensions consume
+  injected __resource__ and salt.utils.resources. Preserve registration, type
+  and ID lookup, managing-minion expansion and resource grains. C@ strings
+  in checkout material do not establish an active cluster. The compound
+  parser recognizes unsupported engines and fails the match. Never replace
+  an unknown negated term with a wildcard.
+* Scheduled mine.update needs the scheduler, the network.fqdns provider and
+  the master mine cache. Synthetic jobs exercise file.touch and grains.get,
+  with a second accepted minion reading the published result. The integration
+  suite checks an included base top, extension virtual and function aliases,
+  and compound targeting against synthetic inventory.
+* Checkout references include winrepo.update_git_repos with GitPython,
+  Chocolatey bootstrap and upgrade, network.interfaces/ip_addrs/routes,
+  status.uptime and test.succeed_without_changes. WinRepo checkout support
+  is independent of GitFS. win_pkg reads installed software through its own
+  registry routine. The unused WinSoftware inventory class has no import
+  or literal dispatch edge. Keep Windows provider and registry APIs.
+* Keep status.master for connection monitoring and status.pid for service
+  checks. Keep file.not_cached for archive cleanup. Keep direct_call and
+  sudo for executor selection. Keep PAM and local token storage. A token
+  round trip exercises the cache and expiry logic, without PAM credentials.
+* Static scans found no use of standalone file.patch, hardlink, mknod,
+  tidied, pruned or retention_schedule. This does not exclude constructed
+  names. The production trees were never rendered. Verify computed calls,
+  platform selection and optional includes before migration.
+
+[Runtime audit](runtime-audit.md) records direct consumers, loader names and
+the disposition of the Phase 1 Python files.

@@ -134,16 +134,8 @@ def mark_startup_complete(opts):
     handy for ``kubectl describe`` and post-mortems.
     """
     _write_sentinel(opts, STARTUP_SENTINEL, body=str(int(time.time())))
+    _write_sentinel(opts, READY_SENTINEL)
     log.info("healthchecks: startup sentinel written at %s", health_dir(opts))
-
-
-def mark_cluster_ready(opts):
-    """
-    Write ``<cachedir>/health/ready`` when the master is willing to serve
-    traffic.  Idempotent — a second call is harmless.
-    """
-    _write_sentinel(opts, READY_SENTINEL, body=str(int(time.time())))
-    log.info("healthchecks: readiness sentinel written at %s", health_dir(opts))
 
 
 def touch_alive(opts):
@@ -172,8 +164,3 @@ def touch_alive(opts):
         os.utime(path, (now, now))
     except OSError as exc:
         log.warning("healthchecks: could not touch %s: %s", path, exc)
-
-
-def is_clustered(opts):
-    """``True`` if the master is configured for cluster mode."""
-    return bool(opts.get("cluster_id") and opts.get("cluster_peers") is not None)

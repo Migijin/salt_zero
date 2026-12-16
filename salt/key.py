@@ -20,7 +20,6 @@ import salt.utils.data
 import salt.utils.event
 import salt.utils.files
 import salt.utils.kinds
-import salt.utils.sdb
 import salt.utils.stringutils
 import salt.utils.user
 from salt.utils.decorators import cached_property
@@ -488,18 +487,13 @@ class Key:
     def __init__(self, opts, io_loop=None):
         self.opts = opts
         self.cache = salt.cache.Cache(opts, driver=self.opts["keys.cache_driver"])
-        if self.opts.get("cluster_id", None) is not None:
-            self.pki_dir = self.opts.get("cluster_pki_dir", "")
-        else:
-            self.pki_dir = self.opts.get("pki_dir", "")
+        self.pki_dir = self.opts.get("pki_dir", "")
         self._kind = self.opts.get("__role", "")  # application kind
         if self._kind not in salt.utils.kinds.APPL_KINDS:
             emsg = f"Invalid application kind = '{self._kind}'."
             log.error(emsg)
             raise ValueError(emsg)
-        self.passphrase = salt.utils.sdb.sdb_get(
-            self.opts.get("signing_key_pass"), self.opts
-        )
+        self.passphrase = self.opts.get("signing_key_pass")
         self.io_loop = io_loop
 
     @cached_property

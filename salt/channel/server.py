@@ -31,11 +31,9 @@ import salt.transport.frame
 import salt.transport.tcp
 import salt.utils.channel
 import salt.utils.event
-import salt.utils.metrics
 import salt.utils.minions
 import salt.utils.platform
 import salt.utils.stringutils
-import salt.utils.tracing
 from salt.exceptions import SaltDeserializationError
 from salt.utils.cache import CacheCli
 
@@ -65,36 +63,6 @@ def _get_crypticle(opts, key_string, key_size=192, serial=0):
         return salt.crypt.TLSAwareCrypticle(opts, key_string, key_size, serial)
     else:
         return salt.crypt.Crypticle(opts, key_string, key_size, serial)
-
-
-def _cluster_is_ready(opts):
-    """
-    Return ``True`` if this master may serve minion/CLI requests.
-
-    The "cluster" in the name reflects *where* this gate matters
-    (3008.x master clusters); the gate is invoked on every master.
-    Solo and topology-only masters always pass through — they are
-    not in a Raft quorum and have nothing to wait on.
-
-    For 3008.x master-cluster members this returns ``True`` only
-    after the Raft ``MembershipStateMachine`` has committed a
-    CONFIG entry listing this node as a voter and
-    ``SMaster.secrets["cluster_ready"]["event"]`` has been set.
-
-    A topology-only master sets ``cluster_id`` but no
-    ``cluster_peers``; it is not in a Raft cluster and the readiness
-    check should pass through.
-    """
-    if not opts.get("cluster_id"):
-        return True
-    if not opts.get("cluster_peers"):
-        return True
-    import salt.master  # pylint: disable=import-outside-toplevel
-
-    entry = salt.master.SMaster.secrets.get("cluster_ready")
-    if entry is None:
-        return False
-    return entry["event"].is_set()
 
 
 def _transport_has_builtin_router(transport):
@@ -194,8 +162,6 @@ class ReqServerChannel:
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return salt.master.SMaster.secrets["cluster_aes"]["secret"].value
         return salt.master.SMaster.secrets["aes"]["secret"].value
 
     async def _record_presence(self, id_):
@@ -258,19 +224,6 @@ class ReqServerChannel:
         # key.  ``cluster_aes`` is used as the HKDF salt so a
         # cluster-wide aes rotation rotates every derived session key
         # in lockstep.  See ``Crypticle.derive_session_key``.
-        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
-            cluster_aes = salt.master.SMaster.secrets["cluster_aes"]["secret"].value
-            cached = self.sessions.get(minion)
-            if cached is not None and cached[0] == cluster_aes:
-                return cached[1]
-            cluster_pem_bytes = (
-                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
-            ).read_bytes()
-            key = salt.crypt.Crypticle.derive_session_key(
-                cluster_pem_bytes, cluster_aes, minion
-            )
-            self.sessions[minion] = (cluster_aes, key)
-            return key
 
         now = time.time()
         path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion
@@ -497,63 +450,11 @@ class ReqServerChannel:
             # never hit this branch (``_cluster_is_ready`` short-circuits true),
             # so the sentinel in practice only fires from clustered masters,
             # but the client-side handling does not need to distinguish.
-            if not _cluster_is_ready(self.opts):
-                log.debug(
-                    "Cluster not ready yet -- deferring request from %s",
-                    payload.get("load", {}).get("id", "unknown"),
-                )
-                return {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
 
             # Take the payload_handler function that was registered when we created the channel
             # and call it, returning control to the caller until it completes
 
-            load = payload.get("load") if isinstance(payload, dict) else None
-            trace_ctx = (
-                salt.utils.tracing.extract(load) if isinstance(load, dict) else None
-            )
-            cmd = load.get("cmd") if isinstance(load, dict) else None
-            span_name = f"salt.req.recv.{cmd}" if cmd else "salt.req.recv"
-            span_attrs = {
-                "salt.req.cmd": cmd or "",
-                "salt.req.minion_id": (
-                    payload.get("id", "") if isinstance(payload, dict) else ""
-                ),
-            }
-            if isinstance(load, dict):
-                # Return-leg correlation: a ``_return`` carries the
-                # originating ``jid`` and the function name, but no
-                # ``id`` on the outer envelope -- surface both as
-                # span attributes so a return span is joinable to
-                # the originating publish without a trace walk.
-                if cmd == "_return":
-                    jid = load.get("jid")
-                    if jid is not None:
-                        span_attrs["salt.jid"] = str(jid)
-                    fun = load.get("fun")
-                    if fun is not None:
-                        span_attrs["salt.fun"] = fun
-                # Publish-leg correlation: ``publish`` is directed at
-                # the master, not a specific minion, so
-                # ``salt.req.minion_id`` is always empty.  Fill in the
-                # jid + target expression so the span is joinable to
-                # the originating publish via ``salt.jid`` or
-                # ``salt.pub.tgt``.
-                elif cmd == "publish":
-                    jid = load.get("jid")
-                    if jid is not None:
-                        span_attrs["salt.jid"] = str(jid)
-                    tgt = load.get("tgt")
-                    if tgt is not None:
-                        span_attrs["salt.pub.tgt"] = (
-                            str(tgt) if not isinstance(tgt, str) else tgt
-                        )
-            with salt.utils.tracing.start_span(
-                span_name,
-                kind=salt.utils.tracing.SpanKind.SERVER,
-                attributes=span_attrs,
-                context=trace_ctx,
-            ):
-                ret, req_opts = await self.payload_handler(payload)
+            ret, req_opts = await self.payload_handler(payload)
 
             req_fun = req_opts.get("fun", "send")
             if req_fun == "send_clear":
@@ -645,8 +546,6 @@ class ReqServerChannel:
         import salt.master
 
         key = "aes"
-        if self.opts.get("cluster_id", None):
-            key = "cluster_aes"
 
         if (
             salt.master.SMaster.secrets[key]["secret"].value
@@ -693,10 +592,7 @@ class ReqServerChannel:
         tok = payload["load"].pop("tok", None)
         id_ = payload["load"].get("id", None)
         if tok is not None and id_ is not None:
-            if "cluster_id" in self.opts and self.opts["cluster_id"]:
-                pki_dir = self.opts["cluster_pki_dir"]
-            else:
-                pki_dir = self.opts.get("pki_dir", "")
+            pki_dir = self.opts.get("pki_dir", "")
             # Try the minions pub dir first, then clients -- remote CLI
             # clients share the AES channel but their keys live under
             # ``pki_dir/clients`` (see salt.cache.localfs_key).
@@ -926,8 +822,6 @@ class PoolRoutingChannel:
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return salt.master.SMaster.secrets["cluster_aes"]["secret"].value
         return salt.master.SMaster.secrets["aes"]["secret"].value
 
     def session_key(self, minion):
@@ -938,19 +832,6 @@ class PoolRoutingChannel:
         # ``cluster.pem`` (master-only) salted by ``cluster_aes`` so
         # isolated-FS peers agree without replicating the sessions
         # directory and no minion can derive a peer minion's key.
-        if self.opts.get("cluster_id") and self.opts.get("cluster_isolated_filesystem"):
-            cluster_aes = salt.master.SMaster.secrets["cluster_aes"]["secret"].value
-            cached = self.sessions.get(minion)
-            if cached is not None and cached[0] == cluster_aes:
-                return cached[1]
-            cluster_pem_bytes = (
-                pathlib.Path(self.opts["cluster_pki_dir"]) / "cluster.pem"
-            ).read_bytes()
-            key = salt.crypt.Crypticle.derive_session_key(
-                cluster_pem_bytes, cluster_aes, minion
-            )
-            self.sessions[minion] = (cluster_aes, key)
-            return key
 
         now = time.time()
         path = pathlib.Path(self.opts["cachedir"]) / "sessions" / minion
@@ -987,8 +868,6 @@ class PoolRoutingChannel:
         of the worker
         """
         key = "aes"
-        if self.opts.get("cluster_id", None):
-            key = "cluster_aes"
 
         if (
             salt.master.SMaster.secrets[key]["secret"].value
@@ -1041,27 +920,11 @@ class PoolRoutingChannel:
                 sock_dir = pool_opts.get("sock_dir", "/tmp/salt")
                 os.makedirs(sock_dir, exist_ok=True)
                 pool_opts["workers_ipc_name"] = f"workers-{pool_name}.ipc"
-                # LTS default: single shared workers IPC socket per pool
-                # (pre-PR behavior). When ``master_async_mworker`` is
-                # enabled the RequestServer binds one socket per worker
-                # index and the PoolRouter fans out via per-worker
-                # RequestClients so every MWorker in the pool receives
-                # fair share of dispatch.
-                if self.opts.get("master_async_mworker", False):
-                    pool_opts["pool_worker_count"] = int(config.get("worker_count", 1))
-                    log.debug(
-                        "Pool '%s' RequestServer using per-worker IPC sockets "
-                        "(base: %s, count: %d)",
-                        pool_name,
-                        pool_opts["workers_ipc_name"],
-                        pool_opts["pool_worker_count"],
-                    )
-                else:
-                    log.debug(
-                        "Pool '%s' RequestServer using shared IPC socket: %s",
-                        pool_name,
-                        pool_opts["workers_ipc_name"],
-                    )
+                log.debug(
+                    "Pool '%s' RequestServer using shared IPC socket: %s",
+                    pool_name,
+                    pool_opts["workers_ipc_name"],
+                )
 
             # Create RequestServer for this pool using transport factory
             try:
@@ -1172,21 +1035,9 @@ class PoolRoutingChannel:
 
         self.master_key = salt.crypt.MasterKeys(self.opts)
 
-        # Create RequestClients for each pool (connects to pool's IPC
-        # RequestServer). LTS default (``master_async_mworker`` off):
-        # single client per pool, matching pre-PR behavior. Async opt-in:
-        # one client per MWorker + round-robin dispatch so every worker
-        # in the pool receives fair share.
-        async_mworker = self.opts.get("master_async_mworker", False)
         for pool_name, pool_cfg in self.worker_pools.items():
             worker_count = max(1, int(pool_cfg.get("worker_count", 1)))
-            if not async_mworker:
-                # LTS default: single shared client per pool. Same as
-                # the pre-PR ``for pool_name in self.worker_pools.keys()``
-                # loop that ignored ``worker_count``.
-                client_count = 1
-            else:
-                client_count = worker_count
+            client_count = 1
             # Create pool-specific opts matching the pool's RequestServer
             pool_opts = self.opts.copy()
             pool_opts["pool_name"] = pool_name
@@ -1207,46 +1058,23 @@ class PoolRoutingChannel:
                 )
                 per_worker_uris = [pool_opts["master_uri"]] * client_count
             else:
-                if async_mworker:
-                    # Async opt-in: one IPC socket per worker index (matches
-                    # per-worker binds in ``RequestServer.pre_fork``).
-                    base = f"workers-{pool_name}"
-                    per_worker_uris = []
-                    for idx in range(client_count):
-                        per_ipc = os.path.join(
-                            self.opts["sock_dir"], f"{base}-{idx}.ipc"
-                        )
-                        per_worker_uris.append(f"ipc://{per_ipc}")
-                    log.debug(
-                        "Pool '%s' clients connecting to per-worker IPC sockets "
-                        "(base: %s-{0..%d}.ipc)",
-                        pool_name,
-                        base,
-                        client_count - 1,
-                    )
-                else:
-                    # LTS default: single shared IPC socket per pool
-                    # (pre-PR behavior). Path matches the shared socket
-                    # bound by ``RequestServer.pre_fork`` above.
-                    pool_opts["workers_ipc_name"] = f"workers-{pool_name}.ipc"
-                    ipc_path = os.path.join(
-                        self.opts["sock_dir"], pool_opts["workers_ipc_name"]
-                    )
-                    pool_opts["master_uri"] = f"ipc://{ipc_path}"
-                    per_worker_uris = [pool_opts["master_uri"]]
-                    log.debug(
-                        "Pool '%s' client connecting to shared IPC socket: %s",
-                        pool_name,
-                        pool_opts["workers_ipc_name"],
-                    )
+                pool_opts["workers_ipc_name"] = f"workers-{pool_name}.ipc"
+                ipc_path = os.path.join(
+                    self.opts["sock_dir"], pool_opts["workers_ipc_name"]
+                )
+                pool_opts["master_uri"] = f"ipc://{ipc_path}"
+                per_worker_uris = [pool_opts["master_uri"]]
+                log.debug(
+                    "Pool '%s' client connecting to shared IPC socket: %s",
+                    pool_name,
+                    pool_opts["workers_ipc_name"],
+                )
 
             try:
                 clients = []
                 for idx in range(client_count):
                     per_opts = pool_opts.copy()
                     per_opts["master_uri"] = per_worker_uris[idx]
-                    if async_mworker and per_opts.get("ipc_mode") != "tcp":
-                        per_opts["workers_ipc_name"] = f"workers-{pool_name}-{idx}.ipc"
                     # Use our dedicated request client factory for routing
                     clients.append(create_request_client(per_opts, client_loop))
                 self.pool_clients[pool_name] = clients
@@ -1465,9 +1293,6 @@ class PoolRoutingChannel:
             )
 
             # Block non-_auth requests until this node is a committed Raft voter.
-            if cmd != "_auth" and not _cluster_is_ready(self.opts):
-                log.debug("Cluster not ready yet -- deferring %s request", cmd)
-                return {"enc": "clear", "load": {"ret": False, "cluster_retry": True}}
 
             if pool_name not in self.pool_clients:
                 log.error(
@@ -1582,8 +1407,6 @@ class PubServerChannel:
 
     @property
     def aes_key(self):
-        if self.opts.get("cluster_id", None):
-            return salt.master.SMaster.secrets["cluster_aes"]["secret"].value
         return salt.master.SMaster.secrets["aes"]["secret"].value
 
     def __getstate__(self):
@@ -1642,13 +1465,6 @@ class PubServerChannel:
     def _publish_daemon(self, **kwargs):
         import salt.master
 
-        # Initialise OpenTelemetry under this daemon's own pid.  Spans +
-        # inject/extract helpers invoked from ``publish_payload`` and the
-        # topology forward path (``send_publish`` -> ``inject(body)``)
-        # short-circuit silently when ``is_enabled()`` is False, so without
-        # this call cross-process trace context propagation is a no-op in
-        # the forked daemon.
-        salt.utils.tracing.configure(self.opts)
         if self.opts["pub_server_niceness"] and not salt.utils.platform.is_windows():
             log.debug(
                 "setting Publish daemon niceness to %i",
@@ -1675,9 +1491,6 @@ class PubServerChannel:
         crypticle = _get_crypticle(self.opts, self.aes_key)
         load = crypticle.loads(msg["load"])
         load = salt.transport.frame.decode_embedded_strs(load)
-        # LTS default (``master_async_mworker`` off): ``verify_minion`` is a
-        # sync callable and returns ``bool`` directly. Async opt-in path:
-        # ``verify_minion`` is ``async def`` and returns a coroutine.
         verified = self.aes_funcs.verify_minion(load["id"], load["tok"])
         if asyncio.iscoroutine(verified):
             verified = await verified
@@ -1752,8 +1565,7 @@ class PubServerChannel:
 
     def wrap_payload(self, load):
         payload = {"enc": "aes"}
-        if not self.opts.get("cluster_id", None):
-            load["serial"] = salt.master.SMaster.get_serial()
+        load["serial"] = salt.master.SMaster.get_serial()
         crypticle = _get_crypticle(self.opts, self.aes_key)
         payload["load"] = crypticle.dumps(load)
         if self.opts["sign_pub_messages"]:
@@ -1794,31 +1606,8 @@ class PubServerChannel:
             load.get("jid", None),
             repr(load)[:40],
         )
-        salt.utils.metrics.counter(
-            "salt.jobs.published",
-            description="Jobs published from the master to minions.",
-        ).add(
-            1,
-            attributes={
-                "fun": load.get("fun", "") if isinstance(load, dict) else "",
-            },
-        )
-        if isinstance(load, dict):
-            salt.utils.tracing.inject(load)
-        with salt.utils.tracing.start_span(
-            "salt.pub.send",
-            attributes={
-                "salt.pub.jid": (
-                    str(load.get("jid", "")) if isinstance(load, dict) else ""
-                ),
-                "salt.pub.fun": load.get("fun", "") if isinstance(load, dict) else "",
-                "salt.pub.tgt_type": (
-                    load.get("tgt_type", "") if isinstance(load, dict) else ""
-                ),
-            },
-        ):
-            payload = salt.payload.dumps(load)
-            await self.transport.publish(payload)
+        payload = salt.payload.dumps(load)
+        await self.transport.publish(payload)
 
 
 class MasterPubServerChannel:
@@ -1869,7 +1658,6 @@ class MasterPubServerChannel:
         if HAS_SETPROCTITLE:
             setproctitle.setproctitle("EventPublisher")
         import salt.master  # pylint: disable=import-outside-toplevel
-        salt.utils.tracing.configure(self.opts)
         if (
             self.opts.get("event_publisher_niceness")
             and not salt.utils.platform.is_windows()

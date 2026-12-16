@@ -576,10 +576,7 @@ def valid_id(opts, id_):
     try:
         if any(x in id_ for x in ("/", "\\", "\0")):
             return False
-        if opts.get("cluster_id", None) is not None:
-            pki_dir = opts["cluster_pki_dir"]
-        else:
-            pki_dir = opts["pki_dir"]
+        pki_dir = opts["pki_dir"]
         return bool(clean_path(opts["pki_dir"], id_))
     except (AttributeError, KeyError, TypeError, UnicodeDecodeError):
         return False

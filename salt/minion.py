@@ -25,14 +25,12 @@ import tornado
 import tornado.ioloop
 
 import salt
-import salt.beacons
 import salt.channel.client
 import salt.cli.daemons
 import salt.client
 import salt.crypt
 import salt.defaults.events
 import salt.defaults.exitcodes
-import salt.engines
 import salt.loader
 import salt.loader.lazy
 import salt.payload
@@ -53,7 +51,6 @@ import salt.utils.event
 import salt.utils.extmods
 import salt.utils.files
 import salt.utils.jid
-import salt.utils.metrics
 import salt.utils.minion
 import salt.utils.minions
 import salt.utils.network
@@ -64,7 +61,6 @@ import salt.utils.resources
 import salt.utils.schedule
 import salt.utils.state
 import salt.utils.stringutils
-import salt.utils.tracing
 import salt.utils.user
 import salt.utils.zeromq
 from salt._compat import ipaddress
@@ -131,40 +127,6 @@ _MINE_SEND_MAX_PENDING = 3
 # process even though ``tune_in`` may be called from multiple entry
 # points (proxy minions, sub-minions, etc.).
 _MINION_OBSERVABLES_REGISTERED = False
-
-
-def _register_minion_observables():
-    """Register per-minion observable gauges (FD count today)."""
-    global _MINION_OBSERVABLES_REGISTERED  # pylint: disable=global-statement
-    if _MINION_OBSERVABLES_REGISTERED:
-        return
-    if not salt.utils.metrics.is_enabled():
-        return
-    from opentelemetry.metrics import Observation
-
-    try:
-        import psutil
-    except ImportError:  # pragma: no cover
-        psutil = None  # type: ignore[assignment]
-
-    def _open_fds_cb(_options):
-        if psutil is None:
-            return ()
-        try:
-            return (Observation(psutil.Process().num_fds()),)
-        except (NotImplementedError, AttributeError):
-            return ()
-        except Exception as exc:  # pylint: disable=broad-except
-            log.debug("open_fds observable failed: %s", exc)
-            return ()
-
-    salt.utils.metrics.observable_gauge(
-        "salt.process.open_fds",
-        _open_fds_cb,
-        description="Open file descriptor count for the minion process.",
-        unit="{fd}",
-    )
-    _MINION_OBSERVABLES_REGISTERED = True
 
 
 # Event used to abort an in-progress resolve_dns() retry loop. The minion
@@ -325,19 +287,12 @@ def resolve_dns(opts, fallback=True):
             master = opts.get("master", unknown_str)
             if master == "":
                 master = unknown_str
-            if opts.get("__role") == "syndic":
-                err = (
-                    "Master address: '{}' could not be resolved. Invalid or"
-                    " unresolveable address. Set 'syndic_master' value in minion"
-                    " config.".format(master)
+            err = (
+                "Master address: '{}' could not be resolved. Invalid or"
+                " unresolveable address. Set 'master' value in minion config.".format(
+                    master
                 )
-            else:
-                err = (
-                    "Master address: '{}' could not be resolved. Invalid or"
-                    " unresolveable address. Set 'master' value in minion config.".format(
-                        master
-                    )
-                )
+            )
             log.error(err)
             raise SaltSystemExit(code=42, msg=err)
     else:
@@ -676,27 +631,6 @@ def service_name():
     return "salt_minion" if "bsd" in sys.platform else "salt-minion"
 
 
-def _store_master_cluster_id(opts, pub_channel):
-    """
-    Lift the ``cluster_id`` field (if any) out of the master's auth
-    response and store it into ``opts["master_cluster_id"]`` so the
-    minion-side ``master_cluster_id`` grain can read it.
-
-    Additive: the master only emits ``cluster_id`` when it is
-    topology-enabled *and* ``topology_push_cluster_grain`` is True.
-    Missing/empty values are a no-op (the grain stays absent).
-    """
-    try:
-        creds = pub_channel.auth.creds
-    except AttributeError:
-        return
-    if not creds:
-        return
-    cluster_id = creds.get("cluster_id")
-    if cluster_id:
-        opts["master_cluster_id"] = cluster_id
-
-
 # The loaders a threaded job needs from one MinionBase.gen_modules() call. They
 # share that call's __context__ dict, so a job that looks up its function, runs it
 # through an executor and reads its retcode back using one generation is
@@ -923,7 +857,6 @@ class MinionBase:
         if not isinstance(opts, OptsDict):
             opts = OptsDict.from_dict(opts, name="minionbase_opts")
         self.opts = opts
-        self.beacons_leader = opts.get("beacons_leader", True)
         self.schedule_leader = opts.get("schedule_leader", True)
 
     def gen_modules(self, initial_load=False, context=None):
@@ -968,9 +901,7 @@ class MinionBase:
         self.returners = salt.loader.returners(
             self.opts, functions=functions, context=context
         )
-        self.proxy = salt.loader.proxy(
-            self.opts, functions=functions, returners=self.returners
-        )
+        self.proxy = None
         # Load resource connection modules (salt/resource/*.py) and build
         # one execution-module loader per managed resource type.
         self.resource_funcs = salt.loader.resource(
@@ -1130,26 +1061,6 @@ class MinionBase:
             log.error("Exception %s occurred in scheduled job", exc)
         return loop_interval
 
-    def process_beacons(self, functions):
-        """
-        Evaluate all of the configured beacons, grab the config again in case
-        the pillar or grains changed
-        """
-        # Beacon config re-read is minion-internal machinery, not user
-        # dispatch: route ``config.merge`` through the unfiltered inner
-        # loader so it succeeds under a strict ``whitelist_modules`` that
-        # omits ``config``.  Falls back to ``functions`` for salt-ssh
-        # ``FunctionWrapper`` and plain-dict callers.
-        _config_loader = getattr(functions, "_dunder_salt", None) or functions
-        if "config.merge" in _config_loader:
-            b_conf = _config_loader["config.merge"](
-                "beacons", self.opts["beacons"], omit_opts=True
-            )
-            if b_conf:
-                return self.beacons.process(
-                    b_conf, self.opts["grains"]
-                )  # pylint: disable=no-member
-        return []
 
     async def eval_master(
         self, opts, timeout=60, safe=True, failed=False
@@ -1214,7 +1125,6 @@ class MinionBase:
                     await pub_channel.connect()
                 self.tok = pub_channel.auth.gen_token(b"salt")
                 self.connected = True
-                _store_master_cluster_id(self.opts, pub_channel)
                 # Hand the channel off to the caller; clear the local so
                 # the finally block does not close it.
                 ret_pub_channel = pub_channel
@@ -1294,15 +1204,6 @@ class SMinion(MinionBase):
                 Wrap eval master in order to close the returned publish channel.
                 """
                 master, pub_channel = await self.eval_master(self.opts, failed=True)
-                # Topology master_cluster_id grain: eval_master populated
-                # ``opts["master_cluster_id"]`` from the auth response. Grains
-                # loaded before the handshake could not see it, so re-run
-                # core.master_cluster_id now; the no-opt branch below leaves
-                # existing grains unchanged.
-                if self.opts.get("master_cluster_id"):
-                    self.opts["grains"]["master_cluster_id"] = self.opts[
-                        "master_cluster_id"
-                    ]
                 pub_channel.close()
 
             io_loop.run_sync(
@@ -1712,7 +1613,6 @@ class MinionManager(MinionBase):
         if not isinstance(master, str):
             raise SaltClientError("Configure a single master address")
         s_opts = OptsDict.from_parent(self.opts, name=f"minion_manager:{master}")
-        s_opts["beacons_leader"] = True
         s_opts["schedule_leader"] = True
         minion = self._create_minion_object(
             s_opts,
@@ -1732,8 +1632,6 @@ class MinionManager(MinionBase):
         failed = False
         while True:
             try:
-                if minion.opts.get("beacons_before_connect", False):
-                    minion.setup_beacons(before_connect=True)
                 if minion.opts.get("scheduler_before_connect", False):
                     minion.setup_scheduler(before_connect=True)
                 if minion.opts.get("master_type", "str") != "disable":
@@ -2002,23 +1900,9 @@ class Minion(MinionBase):
         # module.  If this is a proxy, however, we need to init the proxymodule
         # before we can get the grains.  We do this for proxies in the
         # post_master_init
-        if not salt.utils.platform.is_proxy():
-            if load_grains:
-                new_grains = salt.loader.grains(opts)
-                self.opts.mutate_key("grains", new_grains)
-        else:
-            if self.opts.get("beacons_before_connect", False):
-                log.warning(
-                    "'beacons_before_connect' is not supported "
-                    "for proxy minions. Setting to False"
-                )
-                self.opts["beacons_before_connect"] = False
-            if self.opts.get("scheduler_before_connect", False):
-                log.warning(
-                    "'scheduler_before_connect' is not supported "
-                    "for proxy minions. Setting to False"
-                )
-                self.opts["scheduler_before_connect"] = False
+        if load_grains:
+            new_grains = salt.loader.grains(opts)
+            self.opts.mutate_key("grains", new_grains)
 
         log.info("Creating minion process manager")
 
@@ -2034,12 +1918,6 @@ class Minion(MinionBase):
 
         self.process_manager = ProcessManager(name="MinionProcessManager")
         self._spawn_background(self.process_manager.run(asynchronous=True))
-        # We don't have the proxy setup yet, so we can't start engines
-        # Engines need to be able to access __proxy__
-        if not salt.utils.platform.is_proxy():
-            self.io_loop.call_soon(
-                salt.engines.start_engines, self.opts, self.process_manager
-            )
 
         # Install the SIGINT/SIGTERM handlers if not done so far
         if signal.getsignal(signal.SIGINT) is signal.SIG_DFL:
@@ -2412,8 +2290,6 @@ class Minion(MinionBase):
             raise SaltReqTimeoutError("Request timed out")
 
     async def _send_req_async(self, load, timeout):
-        # XXX: Signing should happen in RequestChannel to be fixed in 3008
-        # XXX: This is only used by syndic
         with salt.utils.event.get_event("minion", opts=self.opts, listen=True) as event:
             request_id = str(uuid.uuid4())
             log.trace("Send request to main id=%s", request_id)
@@ -2534,16 +2410,7 @@ class Minion(MinionBase):
         Override this method if you wish to handle the decoded data
         differently.
         """
-        trace_ctx = salt.utils.tracing.extract(data) if isinstance(data, dict) else None
-        fun = data.get("fun", "") if isinstance(data, dict) else ""
-        jid = data.get("jid", "") if isinstance(data, dict) else ""
-        with salt.utils.tracing.start_span(
-            f"salt.minion.recv.{fun}" if fun else "salt.minion.recv",
-            kind=salt.utils.tracing.SpanKind.SERVER,
-            attributes={"salt.fun": fun, "salt.jid": str(jid)},
-            context=trace_ctx,
-        ):
-            await self._handle_decoded_payload_impl(data)
+        await self._handle_decoded_payload_impl(data)
 
     async def _handle_decoded_payload_impl(self, data):
         """
@@ -3257,27 +3124,6 @@ class Minion(MinionBase):
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-        salt.utils.tracing.configure(opts)
-        salt.utils.metrics.configure({**opts, "__role": "minion"})
-        _exec_trace_ctx = (
-            salt.utils.tracing.extract(data) if isinstance(data, dict) else None
-        )
-        _exec_fun = data.get("fun", "") if isinstance(data, dict) else ""
-        _exec_span_cm = salt.utils.tracing.start_span(
-            f"salt.minion.exec.{_exec_fun}" if _exec_fun else "salt.minion.exec",
-            attributes={
-                "salt.fun": _exec_fun,
-                "salt.jid": str(data.get("jid", "")) if isinstance(data, dict) else "",
-            },
-            context=_exec_trace_ctx,
-        )
-        # The span needs to outlive the existing try/finally below, which
-        # makes a plain ``with`` block awkward; enter / exit manually.
-        _exec_span_cm.__enter__()  # pylint: disable=unnecessary-dunder-call
-        _exec_span_exit_called = False
-        # Companion histogram for the same wall-clock window the exec span
-        # covers; recorded in the finally below.
-        _exec_perf_start = time.perf_counter()
 
         generation = minion_instance.gen_modules()
 
@@ -3732,13 +3578,11 @@ class Minion(MinionBase):
                     ret["ret_kwargs"] = data["ret_kwargs"]
                 ret["id"] = opts["id"]
                 for returner in set(data["ret"].split(",")):
-                    _returner_status = "ok"
                     try:
                         returner_str = f"{returner}.returner"
                         if returner_str in minion_instance.returners:
                             minion_instance.returners[returner_str](ret)
                         else:
-                            _returner_status = "missing"
                             returner_err = minion_instance.returners.missing_fun_string(
                                 returner_str
                             )
@@ -3748,20 +3592,8 @@ class Minion(MinionBase):
                                 returner_err,
                             )
                     except Exception as exc:  # pylint: disable=broad-except
-                        _returner_status = "error"
                         log.exception(
                             "The return failed for job %s: %s", data["jid"], exc
-                        )
-                    finally:
-                        salt.utils.metrics.counter(
-                            "salt.returners.calls",
-                            description="Minion returner invocations.",
-                        ).add(
-                            1,
-                            attributes={
-                                "returner": returner,
-                                "status": _returner_status,
-                            },
                         )
         finally:
             try:
@@ -3774,19 +3606,6 @@ class Minion(MinionBase):
                 loop.close()
             except Exception as exc:  # pylint: disable=broad-except
                 log.warning("Error closing event loop for job %s: %s", data["jid"], exc)
-            if not _exec_span_exit_called:
-                _exec_span_exit_called = True
-                _exec_span_cm.__exit__(  # pylint: disable=unnecessary-dunder-call
-                    None, None, None
-                )
-            salt.utils.metrics.histogram(
-                "salt.minion.exec.duration",
-                description="Minion-side wall-clock for a single function execution.",
-                unit="ms",
-            ).record(
-                (time.perf_counter() - _exec_perf_start) * 1000.0,
-                attributes={"fun": _exec_fun},
-            )
 
     @classmethod
     def _thread_multi_return(cls, minion_instance, opts, data):
@@ -3975,28 +3794,9 @@ class Minion(MinionBase):
         if ret.get("comment") == "Job queued for execution":
             log.warning("Sending 'Job Queued' return for job %s", jid)
         log.trace("Return data: %s", ret)
-        if ret_cmd == "_syndic_return":
-            load = {
-                "cmd": ret_cmd,
-                "id": self.opts["uid"],
-                "jid": jid,
-                "fun": fun,
-                "arg": ret.get("arg"),
-                "tgt": ret.get("tgt"),
-                "tgt_type": ret.get("tgt_type"),
-                "load": ret.get("__load__"),
-            }
-            if "__master_id__" in ret:
-                load["master_id"] = ret["__master_id__"]
-            load["return"] = {}
-            for key, value in ret.items():
-                if key.startswith("__"):
-                    continue
-                load["return"][key] = value
-        else:
-            load = {"cmd": ret_cmd, "id": self.opts["id"]}
-            for key, value in ret.items():
-                load[key] = value
+        load = {"cmd": ret_cmd, "id": self.opts["id"]}
+        for key, value in ret.items():
+            load[key] = value
 
         if "out" in ret:
             if isinstance(ret["out"], str):
@@ -4092,9 +3892,6 @@ class Minion(MinionBase):
         """
         Return the data from the executed command to the master server
         """
-        # XXX: This is only used by syndic and should be moved to the Syndic class.
-        # XXX: The sync flag is only called with sync=False. Which also means
-        # deprecating sync means we can remove Minion._send_req_async.
         if not isinstance(rets, list):
             rets = [rets]
         jids = {}
@@ -4110,30 +3907,9 @@ class Minion(MinionBase):
                     pass
             log.info("Returning information for job: %s", jid)
             load = jids.setdefault(jid, {})
-            if ret_cmd == "_syndic_return":
-                if not load:
-                    load.update(
-                        {
-                            "id": self.opts["id"],
-                            "jid": jid,
-                            "fun": fun,
-                            "arg": ret.get("arg"),
-                            "tgt": ret.get("tgt"),
-                            "tgt_type": ret.get("tgt_type"),
-                            "load": ret.get("__load__"),
-                            "return": {},
-                        }
-                    )
-                if "__master_id__" in ret:
-                    load["master_id"] = ret["__master_id__"]
-                for key, value in ret.items():
-                    if key.startswith("__"):
-                        continue
-                    load["return"][key] = value
-            else:
-                load.update({"id": self.opts["id"]})
-                for key, value in ret.items():
-                    load[key] = value
+            load.update({"id": self.opts["id"]})
+            for key, value in ret.items():
+                load[key] = value
 
             if "out" in ret:
                 if isinstance(ret["out"], str):
@@ -4444,7 +4220,7 @@ class Minion(MinionBase):
         ``chunk_final`` fields; a master that ignores these fields
         simply applies each chunk as a standalone registration -- for
         a multi-chunk type the per-chunk writes are additive against
-        the mmap registry.  ``chunk_final=True`` is the signal for
+        the local registry.  ``chunk_final=True`` is the signal for
         stale-entry pruning for ``rtype``.
         """
         resources = {rtype: list(ids)} if rtype else {}
@@ -4492,26 +4268,6 @@ class Minion(MinionBase):
         self.schedule.functions = self.functions
         self.schedule.returners = self.returners
 
-        self.beacons_refresh()
-
-    def beacons_refresh(self):
-        """
-        Refresh the functions and returners.
-        """
-        if not self.beacons_leader:
-            return
-        log.debug("Refreshing beacons.")
-        # Preserve the interval_map so beacon intervals aren't reset on refresh
-        prev_interval_map = {}
-        if hasattr(self, "beacons") and hasattr(self.beacons, "interval_map"):
-            prev_interval_map = self.beacons.interval_map
-        # Close existing beacon modules to release resources (e.g. inotify fds)
-        # before replacing the Beacon instance.
-        if hasattr(self, "beacons"):
-            self.beacons.close_beacons()
-        self.beacons = salt.beacons.Beacon(
-            self.opts, self.functions, interval_map=prev_interval_map
-        )
 
     def matchers_refresh(self):
         """
@@ -4588,57 +4344,12 @@ class Minion(MinionBase):
                 # gen_modules() (see the initializer path in __init__ and the
                 # destroy() sequence). Re-pack the exec-module loader only
                 # when it exists; regular minions rebuild it in gen_modules()
-                # on the next job, and proxy minions get a full rebuild
-                # further down when opts["proxy"] is set.
                 if getattr(self, "functions", None) is not None:
                     self.functions.pack["__pillar__"] = self.opts["pillar"]
-                    # The two-loader model (see ``salt.loader.minion_mods``)
-                    # exposes an inner unfiltered loader on
-                    # ``self.functions._dunder_salt`` that is the ``__salt__``
-                    # packed into every loaded execution module.  PR-#70250
-                    # routes minion-internal callsites (e.g. beacons'
-                    # ``config.merge`` in ``process_beacons``, scheduler
-                    # ``timezone.get_offset`` / ``config.merge``, sys.doc
-                    # error-path lookups) through that inner loader so they
-                    # succeed under a strict ``whitelist_modules``.  The inner
-                    # loader has its own ``pack["__pillar__"]`` captured at
-                    # loader-build time; without this mirror, ``config.merge``
-                    # dispatched via the inner loader keeps reading the
-                    # pre-refresh pillar, so pillar-injected beacons never
-                    # activate (regression on ``test_pillar_refresh_pillar_beacons``).
+                    # Scheduler and internal dunder calls also need the refreshed pillar.
                     _inner = getattr(self.functions, "_dunder_salt", None)
                     if _inner is not None and hasattr(_inner, "pack"):
                         _inner.pack["__pillar__"] = self.opts["pillar"]
-
-                # On a proxy minion, re-pack the freshly compiled pillar into
-                # the proxy loader so already-loaded proxy modules see the
-                # updated __pillar__ on their next call. Rebinding
-                # self.opts["pillar"] above orphans the dict that the proxy
-                # loader's pack still aliased, leaving proxy modules with stale
-                # pillar (#58197). Mirrors the deltaproxy __grains__ re-pack and
-                # avoids reload_modules(), so each module's connection state and
-                # __context__ are preserved. Gated on opts["proxy"] so regular
-                # minions -- which also build a lazy proxy loader in
-                # gen_modules() -- are untouched. For deltaproxy this covers
-                # every sub-proxy too: handle_event dispatches each sub-proxy's
-                # pillar_refresh to that sub-proxy instance, so ``self`` is the
-                # sub-proxy and its own loader is re-packed here.
-                if self.opts.get("proxy") and getattr(self, "proxy", None):
-                    self.proxy.pack["__pillar__"] = self.opts["pillar"]
-
-                    # The exec-module loaders (functions/returners/executors/
-                    # utils) snapshot opts["pillar"] by value when they are
-                    # built, so re-packing the proxy loader above does not
-                    # freshen them. module_refresh() is already called at the
-                    # top of pillar_refresh, but that runs before the rebind
-                    # above, so those loaders captured the OLD pillar. On a
-                    # regular minion this is masked because every job rebuilds
-                    # the loaders via gen_modules(); a proxy minion's job path
-                    # never does, so exec modules would serve stale __pillar__
-                    # until the next refresh (#59393). Rebuild them here, after
-                    # the rebind, so they see the freshly compiled pillar.
-                    # Proxy-scoped so a regular minion pays no extra rebuild.
-                    self.module_refresh(force_refresh)
 
                 # Re-register resources with the master.  Inventory lives
                 # in minion opts (``resource_types`` + per-type keys), not
@@ -4651,7 +4362,6 @@ class Minion(MinionBase):
                 # over sync destroy on ioloop-owning callers.
                 await async_pillar.aclose()
         self.matchers_refresh()
-        self.beacons_refresh()
         # Fire the completion event synchronously on the minion event bus.
         # Passing io_loop would set _run_io_loop_sync=False, in which case
         # fire_event() schedules publish via asyncio.create_task and the event
@@ -4702,45 +4412,6 @@ class Minion(MinionBase):
         except TypeError:
             log.error('Function "%s" is unavailable in salt.utils.scheduler', func)
 
-    def manage_beacons(self, tag, data):
-        """
-        Manage Beacons
-        """
-        if not self.beacons_leader:
-            return
-
-        func = data.get("func", None)
-        name = data.get("name", None)
-        beacon_data = data.get("beacon_data", None)
-        include_pillar = data.get("include_pillar", None)
-        include_opts = data.get("include_opts", None)
-
-        funcs = {
-            "add": ("add_beacon", {"name": name, "beacon_data": beacon_data}),
-            "modify": ("modify_beacon", {"name": name, "beacon_data": beacon_data}),
-            "delete": ("delete_beacon", {"name": name}),
-            "enable": ("enable_beacons", {}),
-            "disable": ("disable_beacons", {}),
-            "enable_beacon": ("enable_beacon", {"name": name}),
-            "disable_beacon": ("disable_beacon", {"name": name}),
-            "list": (
-                "list_beacons",
-                {"include_opts": include_opts, "include_pillar": include_pillar},
-            ),
-            "list_available": ("list_available_beacons", {}),
-            "validate_beacon": (
-                "validate_beacon",
-                {"name": name, "beacon_data": beacon_data},
-            ),
-            "reset": ("reset", {}),
-        }
-
-        # Call the appropriate beacon function
-        try:
-            alias, params = funcs.get(func)
-            getattr(self.beacons, alias)(**params)
-        except TypeError:
-            log.error('Function "%s" is unavailable in salt.utils.beacons', func)
 
     def environ_setenv(self, tag, data):
         """
@@ -4798,25 +4469,6 @@ class Minion(MinionBase):
         """
         Send mine data to the master
         """
-        # Sends go to a master one at a time, in the order the events
-        # arrived, so an older update can't land after a newer update or a
-        # delete.  While a master is down a single send can take minutes or
-        # longer, so once a few are pending for one minion ID new mine
-        # updates for it are dropped instead of piling up.  mine.delete and
-        # mine.flush are always queued: nothing sends them again, so
-        # dropping one would leave the data it removes on the master.
-        #
-        # The lock is per opts["id"], not per ID in the load.  The channel
-        # sends every load under opts["id"], so the master keeps the mine
-        # data of a deltaproxy's sub-proxies in the control proxy's record,
-        # and two sends in flight at once can undo each other there.  The
-        # cap is per ID in the load, so a mine.update run on all the
-        # sub-proxies at once does not lose updates while the master is up.
-        #
-        # On failover eval_master points self.opts at the new master in
-        # place.  Each send keeps a copy of the opts it came in with and
-        # queues for that master, so sends still waiting on the old master
-        # don't hold up the new one and don't reach it after newer data.
         opts = dict(self.opts)
         key = (opts.get("master_uri"), opts["id"])
         minion_id = data.get("id") or opts["id"]
@@ -4876,17 +4528,10 @@ class Minion(MinionBase):
             return
         tag, data = salt.utils.event.SaltEvent.unpack(package)
 
-        if "proxy_target" in data and self.opts.get("metaproxy") == "deltaproxy":
-            proxy_target = data["proxy_target"]
-            if proxy_target not in self.deltaproxy_objs:
-                return
-            _minion = self.deltaproxy_objs[proxy_target]
-        else:
-            _minion = self
 
         log.debug("Minion of '%s' is handling event tag '%s'", self.opts["master"], tag)
         if tag.startswith("module_refresh"):
-            _minion.module_refresh(
+            self.module_refresh(
                 force_refresh=data.get("force_refresh", False),
                 notify=data.get("notify", False),
             )
@@ -4895,10 +4540,10 @@ class Minion(MinionBase):
             if job_master == self.opts["master"]:
                 ret = None
                 try:
-                    ret = await _minion.req_channel.send(
+                    ret = await self.req_channel.send(
                         data,
-                        timeout=_minion._return_retry_timer(),
-                        tries=_minion.opts["return_retry_tries"],
+                        timeout=self._return_retry_timer(),
+                        tries=self.opts["return_retry_tries"],
                     )
                 except salt.exceptions.SaltReqTimeoutError:
                     log.error(
@@ -4937,27 +4582,23 @@ class Minion(MinionBase):
                     request_id,
                 )
         elif tag.startswith("pillar_refresh"):
-            await _minion.pillar_refresh(
+            await self.pillar_refresh(
                 force_refresh=data.get("force_refresh", False),
                 clean_cache=data.get("clean_cache", False),
             )
-        elif tag.startswith("beacons_refresh"):
-            _minion.beacons_refresh()
         elif tag.startswith("matchers_refresh"):
-            _minion.matchers_refresh()
+            self.matchers_refresh()
         elif tag.startswith("resource_refresh"):
-            _minion._spawn_background(_minion._register_resources_with_master())
+            self._spawn_background(self._register_resources_with_master())
         elif tag.startswith("manage_schedule"):
-            _minion.manage_schedule(tag, data)
-        elif tag.startswith("manage_beacons"):
-            _minion.manage_beacons(tag, data)
+            self.manage_schedule(tag, data)
         elif tag.startswith("grains_refresh"):
             if (
                 data.get("force_refresh", False)
-                or _minion.grains_cache != _minion.opts["grains"]
+                or self.grains_cache != self.opts["grains"]
             ):
-                await _minion.pillar_refresh(force_refresh=True)
-                _minion.grains_cache = _minion.opts["grains"]
+                await self.pillar_refresh(force_refresh=True)
+                self.grains_cache = self.opts["grains"]
         elif tag.startswith("environ_setenv"):
             self.environ_setenv(tag, data)
         elif tag.startswith("_minion_mine"):
@@ -5127,10 +4768,6 @@ class Minion(MinionBase):
                 data["creds"],
             )
             salt.crypt.AsyncAuth.creds_map[tuple(data["key"])] = data["creds"]
-        elif tag.startswith("__beacons_return"):
-            if self.connected:
-                log.debug("Firing beacons to master")
-                await self._fire_master_main(events=data["beacons"])
 
     def cleanup_subprocesses(self):
         """
@@ -5158,47 +4795,11 @@ class Minion(MinionBase):
             self.mod_opts = self._prep_mod_opts()
             #            self.matcher = Matcher(self.opts, self.functions)
             self.matchers = salt.loader.matchers(self.opts)
-            if self.beacons_leader:
-                self.beacons = salt.beacons.Beacon(self.opts, self.functions)
             uid = salt.utils.user.get_uid(user=self.opts.get("user", None))
             self.proc_dir = get_proc_dir(self.opts["cachedir"], uid=uid)
             self.grains_cache = self.opts["grains"]
             self.ready = True
 
-    def setup_beacons(self, before_connect=False):
-        """
-        Set up the beacons.
-        This is safe to call multiple times.
-        """
-        # In multimaster configuration the only one minion shall execute beacons
-        if not self.beacons_leader:
-            return
-
-        self._setup_core()
-        loop_interval = self.opts["loop_interval"]
-        if "beacons" not in self.periodic_callbacks:
-            self.beacons = salt.beacons.Beacon(self.opts, self.functions)
-
-            def handle_beacons():
-                # Process Beacons
-                beacons = None
-                try:
-                    beacons = self.process_beacons(self.functions)
-                except Exception:  # pylint: disable=broad-except
-                    log.critical("The beacon errored: ", exc_info=True)
-                if beacons:
-                    with salt.utils.event.get_event(
-                        "minion",
-                        opts=self.opts,
-                        listen=False,
-                    ) as event:
-                        event.fire_event({"beacons": beacons}, "__beacons_return")
-
-            if before_connect:
-                # Make sure there is a chance for one iteration to occur before connect
-                handle_beacons()
-
-            self.add_periodic_callback("beacons", handle_beacons)
 
     def setup_scheduler(self, before_connect=False):
         """
@@ -5482,14 +5083,9 @@ class Minion(MinionBase):
         """
         self._pre_tune()
 
-        salt.utils.tracing.configure(self.opts)
-        salt.utils.metrics.configure({**self.opts, "__role": "minion"})
-        _register_minion_observables()
         log.debug("Minion '%s' trying to tune in", self.opts["id"])
 
         if start:
-            if self.opts.get("beacons_before_connect", False):
-                self.setup_beacons(before_connect=True)
             if self.opts.get("scheduler_before_connect", False):
                 self.setup_scheduler(before_connect=True)
             self.sync_connect_master()
@@ -5508,7 +5104,6 @@ class Minion(MinionBase):
         # On first startup execute a state run if configured to do so
         self._state_run()
 
-        self.setup_beacons()
         self.setup_scheduler()
         self.setup_state_queue_processing()
         self.setup_process_queue_processing()
@@ -6085,14 +5680,6 @@ class Minion(MinionBase):
     # pylint: enable=W1701
 
 
-# TODO: need a way of knowing if the syndic connection is busted
-# Expose the resource targeting helpers on MinionBase so SMinion (used by
-# salt-call) can dispatch to resources via the same logic the full Minion
-# uses for master-driven jobs. The methods only depend on self.opts /
-# self.resource_funcs / self._resource_grains_cache, all of which SMinion
-# also provides via MinionBase.gen_modules(). This rebind keeps a single
-# implementation on Minion while making it reachable through the SMinion
-# MRO without a 250-line code move.
 for _attr in (
     "_NO_RESOURCE_FUNS",
     "_MERGE_RESOURCE_FUNS",

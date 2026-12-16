@@ -31,7 +31,6 @@ MINE_INTERNAL_KEYWORDS = frozenset(
     ]
 )
 
-__proxyenabled__ = ["*"]
 
 log = logging.getLogger(__name__)
 

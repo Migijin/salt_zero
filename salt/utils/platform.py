@@ -75,36 +75,6 @@ def is_windows():
 
 
 @real_memoize
-def is_proxy():
-    """
-    Return True if this minion is a proxy minion.
-    Leverages the fact that is_linux() and is_windows
-    both return False for proxies.
-    TODO: Need to extend this for proxies that might run on
-    other Unices
-    """
-    import __main__ as main
-
-    # This is a hack.  If a proxy minion is started by other
-    # means, e.g. a custom script that creates the minion objects
-    # then this will fail.
-    ret = False
-    try:
-        # Changed this from 'salt-proxy in main...' to 'proxy in main...'
-        # to support the testsuite's temp script that is called 'cli_salt_proxy'
-        #
-        # Add '--proxyid' or '--proxyid=...' in sys.argv so that salt-call
-        # is seen as a proxy minion
-        if "proxy" in main.__file__ or any(
-            arg for arg in sys.argv if arg.startswith("--proxyid")
-        ):
-            ret = True
-    except AttributeError:
-        pass
-    return ret
-
-
-@real_memoize
 def is_linux():
     """
     Simple function to return if a host is Linux or not.

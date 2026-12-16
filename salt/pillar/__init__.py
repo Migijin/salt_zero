@@ -616,10 +616,7 @@ class Pillar:
         """
         Gather the lists of available sls data from the master
         """
-        avail = {}
-        for saltenv in self._get_envs():
-            avail[saltenv] = self.client.list_states(saltenv)
-        return avail
+        return {"base": self.client.list_states("base")}
 
     def __gen_opts(self, opts_in, grains, saltenv=None, ext=None, pillarenv=None):
         """
@@ -668,14 +665,6 @@ class Pillar:
                 opts["pillar_roots"].pop("__env__")
         return opts
 
-    def _get_envs(self):
-        """
-        Pull the file server environments out of the master options
-        """
-        envs = ["base"]
-        if "pillar_roots" in self.opts:
-            envs.extend([x for x in list(self.opts["pillar_roots"]) if x not in envs])
-        return envs
 
     def get_tops(self):
         """
@@ -687,32 +676,10 @@ class Pillar:
         errors = []
         # Gather initial top files
         try:
-            # Use a dict (insertion-ordered) instead of a set so the
-            # iteration order matches the order returned by ``_get_envs``,
-            # which itself reflects the order of ``pillar_roots`` in the
-            # config. ``set`` iteration order depends on PYTHONHASHSEED
-            # and produced non-deterministic top-file processing (#44937).
-            saltenvs = {}
-            if self.opts["pillarenv"]:
-                # If the specified pillarenv is not present in the available
-                # pillar environments, do not cache the pillar top file.
-                if self.opts["pillarenv"] not in self.opts["pillar_roots"]:
-                    log.debug(
-                        "pillarenv '%s' not found in the configured pillar "
-                        "environments (%s)",
-                        self.opts["pillarenv"],
-                        ", ".join(self.opts["pillar_roots"]),
-                    )
-                else:
-                    saltenvs[self.opts["pillarenv"]] = None
-            else:
-                for env in self._get_envs():
-                    saltenvs[env] = None
-                if self.opts.get("pillar_source_merging_strategy", None) == "none":
-                    only = self.saltenv or "base"
-                    saltenvs = {only: None} if only in saltenvs else {}
-
-            for saltenv in saltenvs:
+            saltenv = "base"
+            if self.opts["pillarenv"] not in (None, "", saltenv):
+                raise ValueError("Only base is supported")
+            if saltenv in self.opts["pillar_roots"]:
                 top = self.client.cache_file(self.opts["state_top"], saltenv)
                 if top:
                     tops[saltenv].append(

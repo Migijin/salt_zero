@@ -14,9 +14,6 @@ import salt.payload
 import salt.transport
 import salt.utils.args
 import salt.utils.data
-import salt.utils.grain_target_cache
-import salt.utils.metrics
-import salt.utils.mmap_trie_index
 import salt.utils.network
 import salt.utils.resource_registry
 import salt.utils.resources
@@ -25,13 +22,6 @@ from salt._compat import ipaddress
 from salt.defaults import DEFAULT_TARGET_DELIM
 from salt.exceptions import CommandExecutionError, SaltCacheError
 
-HAS_RANGE = False
-try:
-    import seco.range  # pylint: disable=import-error
-
-    HAS_RANGE = True
-except ImportError:
-    pass
 
 log = logging.getLogger(__name__)
 
@@ -221,105 +211,6 @@ def nodegroup_comp(nodegroup, nodegroups, skip=None, first_call=True):
         return ret
 
 
-# ---------------------------------------------------------------------------
-# Resource-index call-path
-# ---------------------------------------------------------------------------
-#
-# The authoritative store is :class:`salt.utils.resource_registry.ResourceRegistry`
-# (mmap-backed primary on disk, in-process derived by_type / by_minion views).
-# This module only exposes thin helpers over the registry:
-#
-# * :func:`update_resource_index` — called by the master's
-#   ``_register_resources`` handler when a minion reports its resource set.
-# * :meth:`CkMinions._check_resource_minions` and
-#   :meth:`CkMinions._augment_with_resources` — hot targeting paths.
-#
-# The legacy ``schema_version`` / ``_build_resource_index`` / ``_coerce_*``
-# helpers below are preserved as pure utilities because they're still used for
-# constructing test fixtures and for one-shot migration scripts; they are not
-# on any production code path.
-#
-# Single-writer invariant: only the master's AESFuncs process mutates the
-# registry. All other master workers (and any runner) are readers.
-
-# Legacy bank name retained for any on-disk artefact still shipped as a blob
-# (e.g. the ``resources`` bank referenced by :class:`ResourceRegistry` for
-# topology lookups — distinct from the mmap primary).
-_RESOURCE_INDEX_BANK = "resource_index"
-_RESOURCE_INDEX_KEY = "index"
-
-# Persisted resource index schema: v2 uses composite SRN keys in ``by_id``
-# (``"<type>:<id>"``) so the same bare ``id`` may exist under multiple types.
-RESOURCE_INDEX_SCHEMA_VERSION = 2
-
-
-def resource_index_srn_key(resource_type, resource_id):
-    """
-    Canonical cache / ``by_id`` key for a Salt resource (SRN without ``T@``).
-
-    :param str resource_type: Resource type (e.g. ``"ssh"``).
-    :param str resource_id: Bare resource id (e.g. ``"web-01"``).
-    :rtype: str
-    """
-    return salt.utils.resource_registry.resource_index_srn_key(
-        resource_type, resource_id
-    )
-
-
-def _empty_resource_index():
-    return {
-        "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-        "by_id": {},
-        "by_type": {},
-        "by_minion": {},
-    }
-
-
-def _coerce_resource_index_schema(index):
-    """
-    Normalize a loaded index dict to :data:`RESOURCE_INDEX_SCHEMA_VERSION`.
-
-    Older indexes used bare resource ids as ``by_id`` keys, which cannot
-    represent the same id under multiple types. Those are rebuilt from
-    ``by_minion``, which remains authoritative.
-
-    Preserved as a pure utility for test fixtures and one-shot migration
-    from legacy on-disk blobs. Not on any production read path.
-    """
-    if not isinstance(index, dict):
-        return _empty_resource_index()
-    if index.get("schema_version") == RESOURCE_INDEX_SCHEMA_VERSION:
-        return {
-            "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-            "by_id": dict(index.get("by_id") or {}),
-            "by_type": dict(index.get("by_type") or {}),
-            "by_minion": dict(index.get("by_minion") or {}),
-        }
-    by_minion = dict(index.get("by_minion") or {})
-    by_type = dict(index.get("by_type") or {})
-    by_id = {}
-    for minion_id, resources in by_minion.items():
-        if not isinstance(resources, dict):
-            continue
-        for rtype, rids in resources.items():
-            if not isinstance(rids, list):
-                continue
-            for rid in rids:
-                by_id[resource_index_srn_key(rtype, rid)] = {
-                    "minion": minion_id,
-                    "type": rtype,
-                }
-    return {
-        "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-        "by_id": by_id,
-        "by_type": by_type,
-        "by_minion": by_minion,
-    }
-
-
-# Functions where resources run inline and their results are merged into the
-# managing minion's own response. The operator sees ONE combined block + ONE
-# Summary section instead of separate blocks per resource.
 _MERGE_RESOURCE_FUNS = frozenset(
     {
         "state.apply",
@@ -329,41 +220,6 @@ _MERGE_RESOURCE_FUNS = frozenset(
         "state.single",
     }
 )
-
-
-def _build_resource_index(by_minion):
-    """
-    Build the three-way flat index from a ``{minion_id: {rtype: [rid, ...]}}``
-    mapping. Pure utility; used by test fixtures and migration scripts.
-
-    Returns::
-
-        {
-            "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-            "by_id":     {"<type>:<id>": {"minion": minion_id, "type": rtype}, ...},
-            "by_type":   {rtype: [rid, ...], ...},
-            "by_minion": {minion_id: {rtype: [rid, ...]}, ...},
-        }
-    """
-    by_id = {}
-    by_type = {}
-    for minion_id, resources in by_minion.items():
-        for rtype, rids in resources.items():
-            if rtype not in by_type:
-                by_type[rtype] = []
-            for rid in rids:
-                by_id[resource_index_srn_key(rtype, rid)] = {
-                    "minion": minion_id,
-                    "type": rtype,
-                }
-                if rid not in by_type[rtype]:
-                    by_type[rtype].append(rid)
-    return {
-        "schema_version": RESOURCE_INDEX_SCHEMA_VERSION,
-        "by_id": by_id,
-        "by_type": by_type,
-        "by_minion": dict(by_minion),
-    }
 
 
 def update_resource_index(opts, minion_id, resources):
@@ -497,38 +353,6 @@ def _is_resource_id_literal_predicate(expr, delimiter):
     return _is_literal_glob(pattern)
 
 
-def _resource_id_prefix_predicate(expr, delimiter, regex_match):
-    """
-    Return ``(id_prefix, full_pattern)`` iff ``expr`` is a flat
-    ``resource_id:<glob>`` predicate with a non-empty fixed prefix.
-
-    Mirrors the shape checks of :func:`_resource_id_candidates` (same
-    key / no nested delimiter / non-empty pattern) and adds the
-    prefix-non-empty / non-literal requirements so the caller can
-    dispatch to the sorted-key fast path. Returns ``None`` when the
-    predicate shape doesn't apply, when the glob is literal (the
-    Mission 1 hash-probe path already handled it), when regex matching
-    is in effect (prefix analysis of arbitrary regex is not worth the
-    complexity), or when the glob has no fixed prefix (e.g. starts with
-    ``*`` or ``[``).
-    """
-    if regex_match or not isinstance(expr, str):
-        return None
-    key, sep, pattern = expr.partition(delimiter)
-    if not sep or key != "resource_id" or not pattern:
-        return None
-    if delimiter in pattern:
-        return None
-    # Literal globs are already served by the Mission 1 hash probe; we
-    # only want to handle the "prefix + wildcard tail" shape.
-    if _is_literal_glob(pattern):
-        return None
-    prefix = salt.utils.grain_target_cache.fixed_prefix_of(pattern)
-    if not prefix:
-        return None
-    return prefix, pattern
-
-
 def _resource_id_candidates(sr_keys, expr, delimiter, regex_match):
     """
     Narrow ``sr_keys`` to the subset whose id portion matches a
@@ -592,12 +416,6 @@ class CkMinions:
         self.opts = opts
         self.cache = salt.cache.factory(opts)
         self.key = salt.key.get_key(opts)
-        # ``self.registry`` is a lazy property — see :py:meth:`registry`.
-        # Eager instantiation forced :class:`MmapCache` (and thus ``xxhash``)
-        # to load at every ``CkMinions(opts)`` site, including paths that
-        # never target resources (e.g. master startup on a minion-only Salt
-        # install where ``xxhash`` is not bundled in the same site-packages
-        # the daemon resolves at runtime).
         # TODO: this is actually an *auth* check
         if self.opts.get("transport", "zeromq") in salt.transport.TRANSPORTS:
             self.acc = "minions"
@@ -606,12 +424,6 @@ class CkMinions:
 
     @property
     def registry(self):
-        """
-        Process-wide singleton :class:`ResourceRegistry`, materialised on
-        first access. Shared with every other ``CkMinions`` /
-        ``AESFuncs`` collaborator in this process, so the derived-view
-        cache and the mmap handle are reused.
-        """
         return salt.utils.resource_registry.get_registry(self.opts)
 
     @staticmethod
@@ -821,46 +633,6 @@ class CkMinions:
             if not cminions:
                 return {"minions": [], "missing": []}
             minions = set(minions)
-            # Trie fast path for the per-minion ``grains`` bank. Opt-in
-            # via ``opts["enable_grain_trie_index"]``.  The trie covers
-            # every scalar leaf of every cached minion grain dict, so
-            # arbitrary ``<path>:<value>`` and nested predicates are
-            # served without the per-minion pickle-fetch loop below.
-            # ``exact_match=True`` keeps the old behaviour (the trie's
-            # literal path already short-circuits on equality so there
-            # is no separate exact-match dispatch).  Returns ``None``
-            # when the trie cannot authoritatively answer (cap hit,
-            # missing build, shape mismatch); we then fall through to
-            # the legacy loop.
-            if search_type == "grains" and self.opts.get("enable_grain_trie_index"):
-                try:
-                    trie_hits = salt.utils.mmap_trie_index.dispatch_predicate(
-                        self.cache,
-                        "grains",
-                        self.opts,
-                        expr,
-                        delimiter,
-                        regex_match,
-                    )
-                except Exception:  # pylint: disable=broad-except
-                    log.debug(
-                        "mmap_trie_index: grains dispatch failed for expr=%r; "
-                        "falling through to slow path",
-                        expr,
-                        exc_info=True,
-                    )
-                    trie_hits = None
-                if trie_hits is not None:
-                    # Intersect with the starting set so greedy ∩ PKI
-                    # and non-greedy ∩ cached-list semantics are both
-                    # preserved; the trie only knows which minions
-                    # have cached grains, not which are accepted.
-                    filtered = [m for m in trie_hits if m in minions]
-                    return {"minions": filtered, "missing": []}
-            # Track which accepted minions have cache data we can evaluate.
-            # Any accepted minion not present in ``cminions`` has no cache
-            # entry and must be excluded; otherwise grain/pillar targeting
-            # would match every minion whose cache dir is missing (#68976).
             evaluated = set()
             for id_ in cminions:
                 if id_ not in minions:
@@ -968,60 +740,6 @@ class CkMinions:
                     return
             return
 
-        # Sorted-key prefix fast path for ``resource_id:<prefix>*`` style
-        # predicates. Avoids the O(bank-size) ``cache.list()`` + fnmatch
-        # scan below by binary-searching the sorted bank keys and walking
-        # only the prefix range. The in-process cache is keyed by
-        # ``(cachedir, bank)`` and invalidated via a cheap O(1)
-        # generation signal (mmap_cache occupied-count header or bank
-        # directory mtime).
-        prefix_info = _resource_id_prefix_predicate(expr, delimiter, regex_match)
-        if prefix_info is not None:
-            id_prefix, pattern = prefix_info
-            try:
-                sorted_keys = salt.utils.grain_target_cache.get_sorted_keys(
-                    self.cache, bank
-                )
-            except Exception:  # pylint: disable=broad-except
-                log.debug(
-                    "resource_id prefix fast-path: sorted-key cache fetch failed "
-                    "for bank=%r; falling through to linear scan",
-                    bank,
-                    exc_info=True,
-                )
-                sorted_keys = None
-            if sorted_keys is not None:
-                # Bank keys are ``<rtype>:<rid>``; we match against the
-                # id portion. ``<rtype>:`` segments sort lexically, so a
-                # single prefix search across the full sorted-keys list
-                # would miss matches whose rtype differs. Instead we
-                # intersect per rtype so each binary-search range only
-                # covers one type-scoped stride. For a bank with K rtypes
-                # and N keys total, this is O(K * log N + matches).
-                try:
-                    rtypes = salt.utils.resources.enabled_resource_types(self.opts)
-                except Exception:  # pylint: disable=broad-except
-                    rtypes = []
-                if rtypes:
-                    for rtype in rtypes:
-                        scoped = f"{rtype}:{id_prefix}"
-                        for (
-                            sr_key
-                        ) in salt.utils.grain_target_cache.prefix_range_candidates(
-                            sorted_keys, scoped
-                        ):
-                            _rtype, sep2, rid = sr_key.partition(":")
-                            if not sep2 or not rid:
-                                continue
-                            if not fnmatch.fnmatchcase(rid, pattern):
-                                continue
-                            if rid not in seen:
-                                result["minions"].append(rid)
-                                seen.add(rid)
-                    return
-                # No enabled rtypes derivable: fall through to the
-                # linear-scan path below so correctness is preserved.
-
         try:
             srns = list(self.cache.list(bank) or [])
         except Exception:  # pylint: disable=broad-except
@@ -1041,35 +759,6 @@ class CkMinions:
                     result["minions"].append(rid)
                     seen.add(rid)
             return
-
-        # Persistent-trie fast path. Opt-in via
-        # ``opts["enable_grain_trie_index"]``. The trie covers every
-        # scalar leaf across every grain dict in the bank, so nested
-        # predicates (``dns:nameservers:127.0.0.11``) and arbitrary
-        # grain keys are auto-indexed. Returns ``None`` when the trie
-        # cannot authoritatively serve the predicate (cap hit, missing
-        # build, shape mismatch) -- we then fall through to the
-        # per-key fetch loop below.
-        if self.opts.get("enable_grain_trie_index"):
-            try:
-                trie_hits = salt.utils.mmap_trie_index.dispatch_predicate(
-                    self.cache, bank, self.opts, expr, delimiter, regex_match
-                )
-            except Exception:  # pylint: disable=broad-except
-                log.debug(
-                    "mmap_trie_index: dispatch failed for expr=%r; "
-                    "falling through to slow path",
-                    expr,
-                    exc_info=True,
-                )
-                trie_hits = None
-            if trie_hits is not None:
-                for sr_key in trie_hits:
-                    _rtype, _, rid = sr_key.partition(":")
-                    if rid and rid not in seen:
-                        result["minions"].append(rid)
-                        seen.add(rid)
-                return
 
         for srn in srns:
             try:
@@ -1168,33 +857,6 @@ class CkMinions:
 
         return {"minions": list(minions), "missing": []}
 
-    def _check_range_minions(self, expr, greedy):
-        """
-        Return the minions found by looking via range expression
-        """
-        if not HAS_RANGE:
-            raise CommandExecutionError(
-                "Range matcher unavailable (unable to import seco.range, "
-                "module most likely not installed)"
-            )
-        if not hasattr(self, "_range"):
-            self._range = seco.range.Range(self.opts["range_server"])
-        try:
-            return self._range.expand(expr)
-        except seco.range.RangeException as exc:
-            log.error("Range exception in compound match: %s", exc)
-            cache_enabled = self.opts.get("minion_data_cache", False)
-
-            if greedy:
-                mlist = []
-                for fn_ in self._pki_minions():
-                    if not fn_.startswith("."):
-                        mlist.append(fn_)
-                return {"minions": mlist, "missing": []}
-            elif cache_enabled:
-                return {"minions": self.cache.list("grains"), "missing": []}
-            else:
-                return {"minions": [], "missing": []}
 
     def _check_compound_pillar_exact_minions(
         self, expr, delimiter, greedy, minions=None, fun=None
@@ -1252,10 +914,8 @@ class CkMinions:
                 "N": None,  # nodegroups should already be expanded
                 "S": self._check_ipcidr_minions,
                 "E": self._check_pcre_minions,
-                "R": self._all_minions,
                 "T": self._check_resource_minions,
                 "M": self._check_managing_minion_minions,
-                "C": self._check_cluster_minions,
             }
             if pillar_exact:
                 ref["I"] = self._check_pillar_exact_minions
@@ -1540,11 +1200,6 @@ class CkMinions:
         minions receive it via broadcast and filter locally with
         ``resource_match.match()``.
 
-        Backed by :class:`ResourceRegistry`: full-SRN lookups are O(1) on
-        the mmap primary; bare-type lookups are O(k) on the derived
-        ``by_type`` view. Reads during compaction are consistent because
-        the registry detects atomic swaps via inode (see
-        :data:`STALENESS_CHECK_INTERVAL`).
         """
         parsed = salt.utils.resource_registry.parse_srn(expr)
         resource_type = parsed["type"]
@@ -1638,47 +1293,6 @@ class CkMinions:
         """
         return self._check_glob_minions(expr, greedy, minions=minions)
 
-    def _local_cluster_id(self):
-        """
-        Return this master's effective local ``cluster_id`` for
-        ``C@`` compound matching.
-
-        One ``opts["cluster_id"]`` serves both the 3008.x master
-        cluster and the topology graph; a solo topology master,
-        a Raft master cluster, and a Raft cluster participating
-        in topology all set the same opt.  Minion harness tests
-        occasionally set ``master_cluster_id`` instead; honour it
-        as a fallback.
-        """
-        return self.opts.get("cluster_id") or self.opts.get("master_cluster_id") or ""
-
-    def _check_cluster_minions(self, expr, greedy, minions=None):
-        """
-        Return the minion set for a ``C@`` cluster-id expression.
-
-        ``expr`` is a comma-separated list of ``cluster_id`` values
-        (``east`` or ``east,west``).  Semantics mirror
-        :mod:`salt.matchers.cluster_match`: when this master's
-        ``cluster_id`` (resolved via :meth:`_local_cluster_id`,
-        which also consults ``topology.conf``) is in the target
-        set, every local accepted minion is in-scope; when it is
-        not, the clause contributes an empty set and gates out
-        anything ``and``-combined with it.
-
-        The actual peer-link fan-out for non-local ``C@`` clauses is
-        handled later by :func:`salt.topology.router.on_publish`;
-        this check only decides whether the origin cluster itself
-        has local minions to publish to.
-        """
-        local = self._local_cluster_id()
-        if not local:
-            return {"minions": [], "missing": []}
-        if not isinstance(expr, str):
-            return {"minions": [], "missing": []}
-        wanted = {token.strip() for token in expr.split(",") if token.strip()}
-        if local in wanted:
-            return self._all_minions(minions=minions)
-        return {"minions": [], "missing": []}
 
     def check_minions(
         self,

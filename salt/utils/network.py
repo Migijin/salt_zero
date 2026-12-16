@@ -964,66 +964,6 @@ def linux_interfaces():
     return ifaces
 
 
-def _netbsd_interfaces_ifconfig(out):
-    """
-    Uses ifconfig to return a dictionary of interfaces with various information
-    about each (up/down state, ip address, netmask, and hwaddr)
-    """
-    ret = dict()
-
-    piface = re.compile(r"^([^\s:]+)")
-    pmac = re.compile(".*?address: ([0-9a-f:]+)")
-
-    pip = re.compile(r".*?inet [^\d]*(.*?)/([\d]*)\s")
-    pip6 = re.compile(r".*?inet6 ([0-9a-f:]+)%([a-zA-Z0-9]*)/([\d]*)\s")
-
-    pupdown = re.compile("UP")
-    pbcast = re.compile(r".*?broadcast ([\d\.]+)")
-
-    groups = re.compile("\r?\n(?=\\S)").split(out)
-    for group in groups:
-        data = dict()
-        iface = ""
-        updown = False
-        for line in group.splitlines():
-            miface = piface.match(line)
-            mmac = pmac.match(line)
-            mip = pip.match(line)
-            mip6 = pip6.match(line)
-            mupdown = pupdown.search(line)
-            if miface:
-                iface = miface.group(1)
-            if mmac:
-                data["hwaddr"] = mmac.group(1)
-            if mip:
-                if "inet" not in data:
-                    data["inet"] = list()
-                addr_obj = dict()
-                addr_obj["address"] = mip.group(1)
-                mmask = mip.group(2)
-                if mip.group(2):
-                    addr_obj["netmask"] = cidr_to_ipv4_netmask(mip.group(2))
-                mbcast = pbcast.match(line)
-                if mbcast:
-                    addr_obj["broadcast"] = mbcast.group(1)
-                data["inet"].append(addr_obj)
-            if mupdown:
-                updown = True
-            if mip6:
-                if "inet6" not in data:
-                    data["inet6"] = list()
-                addr_obj = dict()
-                addr_obj["address"] = mip6.group(1)
-                mmask6 = mip6.group(3)
-                addr_obj["scope"] = mip6.group(2)
-                addr_obj["prefixlen"] = mip6.group(3)
-                data["inet6"].append(addr_obj)
-        data["up"] = updown
-        ret[iface] = data
-        del data
-    return ret
-
-
 def _junos_interfaces_ifconfig(out):  # pragma: no cover
     """
     Uses ifconfig to return a dictionary of interfaces with various information
@@ -1109,25 +1049,6 @@ def junos_interfaces():  # pragma: no cover
     return _junos_interfaces_ifconfig(salt.utils.stringutils.to_str(cmd))
 
 
-def netbsd_interfaces():
-    """
-    Obtain interface information for NetBSD >= 8 where the ifconfig
-    output diverged from other BSD variants (Netmask is now part of the
-    address)
-    """
-    # NetBSD versions prior to 8.0 can still use linux_interfaces()
-    if Version(os.uname()[2].split("_")[0]) < Version("8.0"):
-        return linux_interfaces()
-
-    ifconfig_path = salt.utils.path.which("ifconfig")
-    cmd = subprocess.Popen(
-        [ifconfig_path, "-a"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    ).communicate()[0]
-    return _netbsd_interfaces_ifconfig(salt.utils.stringutils.to_str(cmd))
-
-
 def _interfaces_ipconfig(out):
     """
     Returns a dictionary of interfaces with various information about each
@@ -1197,8 +1118,6 @@ def interfaces():
         return win_interfaces()
     elif salt.utils.platform.is_junos():
         return junos_interfaces()
-    elif salt.utils.platform.is_netbsd():
-        return netbsd_interfaces()
     else:
         return linux_interfaces()
 
@@ -1259,35 +1178,6 @@ def _get_iface_info(iface):
         return None, error_msg
 
 
-def _hw_addr_aix(iface):  # pragma: no cover
-    """
-    Return the hardware address (a.k.a. MAC address) for a given interface on AIX
-    MAC address not available in through interfaces
-    """
-    cmd = subprocess.Popen(
-        ["grep", "Hardware Address"],
-        stdin=subprocess.Popen(
-            ["entstat", "-d", iface],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        ).stdout,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    ).communicate()[0]
-
-    if cmd:
-        comps = cmd.split(" ")
-        if len(comps) == 3:
-            mac_addr = comps[2].strip("'").strip()
-            return mac_addr
-
-    error_msg = 'Interface "{}" either not available or does not contain a hardware address'.format(
-        iface
-    )
-    log.error(error_msg)
-    return error_msg
-
-
 def hw_addr(iface):
     """
     Return the hardware address (a.k.a. MAC address) for a given interface
@@ -1296,8 +1186,6 @@ def hw_addr(iface):
         Added support for AIX
 
     """
-    if salt.utils.platform.is_aix():
-        return _hw_addr_aix(iface)
 
     iface_info, error = _get_iface_info(iface)
 
@@ -1681,18 +1569,8 @@ def _remotes_on(port, which_end):
                     ret.add(iret[slot]["remote_addr"])
 
     if not proc_available:  # Fallback to use OS specific tools
-        if salt.utils.platform.is_sunos():
-            return _sunos_remotes_on(port, which_end)
-        if salt.utils.platform.is_freebsd():
-            return _freebsd_remotes_on(port, which_end)
-        if salt.utils.platform.is_netbsd():
-            return _netbsd_remotes_on(port, which_end)
-        if salt.utils.platform.is_openbsd():
-            return _openbsd_remotes_on(port, which_end)
         if salt.utils.platform.is_windows():
             return _windows_remotes_on(port, which_end)
-        if salt.utils.platform.is_aix():
-            return _aix_remotes_on(port, which_end)
 
         return _linux_remotes_on(port, which_end)
 
@@ -1767,204 +1645,6 @@ def _netlink_tool_remote_on(port, which_end):
 
     if valid is False:
         remotes = None
-    return remotes
-
-
-def _sunos_remotes_on(port, which_end):  # pragma: no cover
-    """
-    SunOS specific helper function.
-    Returns set of ipv4 host addresses of remote established connections
-    on local or remote tcp port.
-
-    Parses output of shell 'netstat' to get connections
-
-    [root@salt-master ~]# netstat -f inet -n
-    TCP: IPv4
-       Local Address        Remote Address    Swind Send-Q Rwind Recv-Q    State
-       -------------------- -------------------- ----- ------ ----- ------ -----------
-       10.0.0.101.4505      10.0.0.1.45329       1064800      0 1055864      0 ESTABLISHED
-       10.0.0.101.4505      10.0.0.100.50798     1064800      0 1055864      0 ESTABLISHED
-    """
-    remotes = set()
-    try:
-        data = subprocess.check_output(["netstat", "-f", "inet", "-n"])
-    except subprocess.CalledProcessError:
-        log.error("Failed netstat")
-        raise
-
-    lines = salt.utils.stringutils.to_str(data).split("\n")
-    for line in lines:
-        if "ESTABLISHED" not in line:
-            continue
-        chunks = line.split()
-        local_host, local_port = chunks[0].rsplit(".", 1)
-        remote_host, remote_port = chunks[1].rsplit(".", 1)
-
-        if which_end == "remote_port" and int(remote_port) != port:
-            continue
-        if which_end == "local_port" and int(local_port) != port:
-            continue
-        remotes.add(remote_host)
-    return remotes
-
-
-def _freebsd_remotes_on(port, which_end):  # pragma: no cover
-    """
-    Returns set of ipv4 host addresses of remote established connections
-    on local tcp port port.
-
-    Parses output of shell 'sockstat' (FreeBSD)
-    to get connections
-
-    $ sudo sockstat -4
-    USER    COMMAND     PID     FD  PROTO  LOCAL ADDRESS    FOREIGN ADDRESS
-    root    python2.7   1456    29  tcp4   *:4505           *:*
-    root    python2.7   1445    17  tcp4   *:4506           *:*
-    root    python2.7   1294    14  tcp4   127.0.0.1:11813  127.0.0.1:4505
-    root    python2.7   1294    41  tcp4   127.0.0.1:61115  127.0.0.1:4506
-
-    $ sudo sockstat -4 -c -p 4506
-    USER    COMMAND     PID     FD  PROTO  LOCAL ADDRESS    FOREIGN ADDRESS
-    root    python2.7   1294    41  tcp4   127.0.0.1:61115  127.0.0.1:4506
-    """
-
-    port = int(port)
-    remotes = set()
-
-    try:
-        cmd = salt.utils.args.shlex_split(f"sockstat -4 -c -p {port}")
-        data = subprocess.check_output(cmd)
-    except subprocess.CalledProcessError as ex:
-        log.error('Failed "sockstat" with returncode = %s', ex.returncode)
-        raise
-
-    lines = salt.utils.stringutils.to_str(data).split("\n")
-
-    for line in lines:
-        chunks = line.split()
-        if not chunks:
-            continue
-        # ['root', 'python2.7', '1456', '37', 'tcp4',
-        #  '127.0.0.1:4505-', '127.0.0.1:55703']
-        # print chunks
-        if "COMMAND" in chunks[1]:
-            continue  # ignore header
-        if len(chunks) < 2:
-            continue
-        # sockstat -4 -c -p 4506 does this with high PIDs:
-        # USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS
-        # salt-master python2.781106 35 tcp4  192.168.12.34:4506    192.168.12.45:60143
-        local = chunks[-2]
-        remote = chunks[-1]
-        lhost, lport = local.split(":")
-        rhost, rport = remote.split(":")
-        if which_end == "local" and int(lport) != port:  # ignore if local port not port
-            continue
-        if (
-            which_end == "remote" and int(rport) != port
-        ):  # ignore if remote port not port
-            continue
-
-        remotes.add(rhost)
-
-    return remotes
-
-
-def _netbsd_remotes_on(port, which_end):  # pragma: no cover
-    """
-    Returns set of ipv4 host addresses of remote established connections
-    on local tcp port port.
-
-    Parses output of shell 'sockstat' (NetBSD)
-    to get connections
-
-    $ sudo sockstat -4 -n
-    USER    COMMAND     PID     FD  PROTO  LOCAL ADDRESS    FOREIGN ADDRESS
-    root    python2.7   1456    29  tcp    *.4505           *.*
-    root    python2.7   1445    17  tcp    *.4506           *.*
-    root    python2.7   1294    14  tcp    127.0.0.1.11813  127.0.0.1.4505
-    root    python2.7   1294    41  tcp    127.0.0.1.61115  127.0.0.1.4506
-
-    $ sudo sockstat -4 -c -n -p 4506
-    USER    COMMAND     PID     FD  PROTO  LOCAL ADDRESS    FOREIGN ADDRESS
-    root    python2.7   1294    41  tcp    127.0.0.1.61115  127.0.0.1.4506
-    """
-
-    port = int(port)
-    remotes = set()
-
-    try:
-        cmd = salt.utils.args.shlex_split(f"sockstat -4 -c -n -p {port}")
-        data = subprocess.check_output(cmd)
-    except subprocess.CalledProcessError as ex:
-        log.error('Failed "sockstat" with returncode = %s', ex.returncode)
-        raise
-
-    lines = salt.utils.stringutils.to_str(data).split("\n")
-
-    for line in lines:
-        chunks = line.split()
-        if not chunks:
-            continue
-        # ['root', 'python2.7', '1456', '37', 'tcp',
-        #  '127.0.0.1.4505-', '127.0.0.1.55703']
-        # print chunks
-        if "COMMAND" in chunks[1]:
-            continue  # ignore header
-        if len(chunks) < 2:
-            continue
-        local = chunks[5].split(".")
-        lport = local.pop()
-        lhost = ".".join(local)
-        remote = chunks[6].split(".")
-        rport = remote.pop()
-        rhost = ".".join(remote)
-        if which_end == "local" and int(lport) != port:  # ignore if local port not port
-            continue
-        if (
-            which_end == "remote" and int(rport) != port
-        ):  # ignore if remote port not port
-            continue
-
-        remotes.add(rhost)
-
-    return remotes
-
-
-def _openbsd_remotes_on(port, which_end):  # pragma: no cover
-    """
-    OpenBSD specific helper function.
-    Returns set of ipv4 host addresses of remote established connections
-    on local or remote tcp port.
-
-    Parses output of shell 'netstat' to get connections
-
-    $ netstat -nf inet
-    Active Internet connections
-    Proto   Recv-Q Send-Q  Local Address          Foreign Address        (state)
-    tcp          0      0  10.0.0.101.4505        10.0.0.1.45329         ESTABLISHED
-    tcp          0      0  10.0.0.101.4505        10.0.0.100.50798       ESTABLISHED
-    """
-    remotes = set()
-    try:
-        data = subprocess.check_output(["netstat", "-nf", "inet"])
-    except subprocess.CalledProcessError as exc:
-        log.error('Failed "netstat" with returncode = %s', exc.returncode)
-        raise
-
-    lines = salt.utils.stringutils.to_str(data).split("\n")
-    for line in lines:
-        if "ESTABLISHED" not in line:
-            continue
-        chunks = line.split()
-        local_host, local_port = chunks[3].rsplit(".", 1)
-        remote_host, remote_port = chunks[4].rsplit(".", 1)
-
-        if which_end == "remote_port" and int(remote_port) != port:
-            continue
-        if which_end == "local_port" and int(local_port) != port:
-            continue
-        remotes.add(remote_host)
     return remotes
 
 
@@ -2068,56 +1748,6 @@ def _linux_remotes_on(port, which_end):
             continue
         remotes.add(rhost.strip("[]"))
 
-    return remotes
-
-
-def _aix_remotes_on(port, which_end):  # pragma: no cover
-    """
-    AIX specific helper function.
-    Returns set of ipv4 host addresses of remote established connections
-    on local or remote tcp port.
-
-    Parses output of shell 'netstat' to get connections
-
-    root@la68pp002_pub:/opt/salt/lib/python2.7/site-packages/salt/modules# netstat -f inet -n
-    Active Internet connections
-    Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
-    tcp4       0      0  172.29.149.95.50093    209.41.78.13.4505      ESTABLISHED
-    tcp4       0      0  127.0.0.1.9514         *.*                    LISTEN
-    tcp4       0      0  127.0.0.1.9515         *.*                    LISTEN
-    tcp4       0      0  127.0.0.1.199          127.0.0.1.32779        ESTABLISHED
-    tcp4       0      0  127.0.0.1.32779        127.0.0.1.199          ESTABLISHED
-    tcp4       0     40  172.29.149.95.22       172.29.96.83.41022     ESTABLISHED
-    tcp4       0      0  172.29.149.95.22       172.29.96.83.41032     ESTABLISHED
-    tcp4       0      0  127.0.0.1.32771        127.0.0.1.32775        ESTABLISHED
-    tcp        0      0  127.0.0.1.32775        127.0.0.1.32771        ESTABLISHED
-    tcp4       0      0  127.0.0.1.32771        127.0.0.1.32776        ESTABLISHED
-    tcp        0      0  127.0.0.1.32776        127.0.0.1.32771        ESTABLISHED
-    tcp4       0      0  127.0.0.1.32771        127.0.0.1.32777        ESTABLISHED
-    tcp        0      0  127.0.0.1.32777        127.0.0.1.32771        ESTABLISHED
-    tcp4       0      0  127.0.0.1.32771        127.0.0.1.32778        ESTABLISHED
-    tcp        0      0  127.0.0.1.32778        127.0.0.1.32771        ESTABLISHED
-    """
-    remotes = set()
-    try:
-        data = subprocess.check_output(["netstat", "-f", "inet", "-n"])
-    except subprocess.CalledProcessError:
-        log.error("Failed netstat")
-        raise
-
-    lines = salt.utils.stringutils.to_str(data).split("\n")
-    for line in lines:
-        if "ESTABLISHED" not in line:
-            continue
-        chunks = line.split()
-        local_host, local_port = chunks[3].rsplit(".", 1)
-        remote_host, remote_port = chunks[4].rsplit(".", 1)
-
-        if which_end == "remote_port" and int(remote_port) != port:
-            continue
-        if which_end == "local_port" and int(local_port) != port:
-            continue
-        remotes.add(remote_host)
     return remotes
 
 

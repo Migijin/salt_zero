@@ -1,5 +1,6 @@
 import os
 import pwd
+import secrets
 import signal
 import socket
 import subprocess
@@ -12,18 +13,29 @@ import salt.grains.core
 import salt.modules.aptpkg
 import salt.states.pkg
 import salt.utils.mount
+import salt.utils.pkg.deb
 import yaml
 
+import salt.auth
 import salt.client
 import salt.config
 import salt.key
 import salt.loader
+import salt.runners.winrepo
+import salt.utils.dateutils
+import salt.utils.minions
 
 
 def exercise(root: Path, children: list) -> None:
+    assert salt.utils.dateutils.strftime("2002/12/25") == "2002-12-25"
+    assert salt.utils.dateutils.strftime("2025-12-31T15:01:02") == "2025-12-31"
+    assert salt.utils.dateutils.date_cast("1040814000").timestamp() == 1040814000
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
         {"cluster_id": "demo"},
+        {"order_masters": True},
+        {"eauth_tokens.cache_driver": "rediscluster"},
+        {"cache": "mmap_cache"},
         {"fileserver_backend": ["gitfs"]},
     ):
         try:
@@ -38,7 +50,8 @@ def exercise(root: Path, children: list) -> None:
         path.mkdir()
     (pillar / "top.sls").write_text("base:\n  'one':\n    - private\n")
     (pillar / "private.sls").write_text("marker: synthetic\n")
-    (states / "top.sls").write_text("base:\n  '*':\n    - example\n")
+    (states / "top.sls").write_text("include:\n  - assignments\n")
+    (states / "assignments.sls").write_text("base:\n  '*':\n    - example\n")
     target = root / "output"
     (states / "source").write_text("{{ pillar['marker'] }}\n")
     (states / "example.sls").write_text(f"""
@@ -96,6 +109,15 @@ blocked:
             opts.update(
                 id=name,
                 module_dirs=[str(extensions)],
+                mine_functions={"grains.get": ["os"]},
+                schedule={
+                    "marker": {
+                        "function": "file.touch",
+                        "args": [str(directory / "ran")],
+                        "seconds": 5,
+                        "return_job": False,
+                    }
+                },
                 master="127.0.0.1",
                 master_port=24506,
                 acceptance_wait_time=1,
@@ -114,6 +136,32 @@ blocked:
             time.sleep(3)
     config = str(master / "master")
     options = salt.config.master_config(config)
+    from salt.utils.resource_registry import get_registry
+
+    with salt.auth.LoadAuth({**options, "external_auth": {"pam": {}}}) as auth:
+        token = secrets.token_hex(32)
+        record = {"eauth": "pam", "name": "fixture", "expire": time.time() + 60}
+        auth.cache.store("tokens", token, record, expires=60)
+        assert auth.authenticate_token({"token": token}) == record
+        auth.cache.store("tokens", token, {**record, "expire": 1})
+        assert not auth.authenticate_token({"token": token})
+        assert token not in auth.list_tokens()
+
+    registry = get_registry(options)
+    registry.register_minion("fixture", {"vm": ["old"], "disk": ["a"]})
+    registry.register_minion_chunk("fixture", {"vm": ["b"]}, True, "vm", 1)
+    assert registry.has_srn("vm", "old")
+    get_registry(options).register_minion_chunk(
+        "fixture", {"vm": ["a"]}, False, "vm", 0
+    )
+    assert registry.get_resource_ids_by_type("vm") == ["a", "b"]
+    matcher = salt.utils.minions.CkMinions(options)
+    assert sorted(matcher.check_minions("T@vm", "compound")["minions"]) == ["a", "b"]
+    assert "compat" in Path(salt.utils.pkg.deb.__file__).parts
+    assert callable(salt.runners.winrepo.update_git_repos)
+    assert registry.resolve_bare_resource_id("a") == [("disk", "a"), ("vm", "a")]
+    registry.register_minion("fixture", {})
+    assert not registry.has_srn("vm", "a")
     assert salt.modules.aptpkg.__virtualname__ == "pkg"
     assert callable(salt.states.pkg.installed)
     assert salt.grains.core.saltpath()["saltpath"] == salt.syspaths.INSTALL_DIR
@@ -153,6 +201,15 @@ blocked:
         keys.accept(match="two")
         wait_for(lambda: call("two", "test.ping") == {"two": True})
         print("authentication passed")
+        wait_for(lambda: (root / "one" / "ran").exists())
+        assert call("one", "mine.update") == {"one": True}
+        wait_for(
+            lambda: (
+                call("two", "mine.get", "one", "grains.get")
+                == {"two": {"one": "Debian"}}
+            )
+        )
+        print("scheduler and mine passed")
         assert call("*", "pillar.get", "marker", "missing") == {
             "one": "**********",
             "two": "**********",

@@ -25,7 +25,6 @@ import logging
 log = logging.getLogger(__name__)
 
 __virtualname__ = "log"
-__proxyenabled__ = ["*"]
 
 
 def __virtual__():

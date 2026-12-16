@@ -125,7 +125,6 @@ if salt.utils.platform.is_windows():
         )
 
 
-__proxyenabled__ = ["*"]
 __FQDN__ = None
 
 __salt__ = {
@@ -2268,26 +2267,7 @@ def os_data():
     ) = platform.uname()
     # pylint: enable=unpacking-non-sequence
 
-    if salt.utils.platform.is_junos():
-        grains["kernel"] = "Junos"
-        grains["osfullname"] = "Junos"
-        grains["os"] = "Junos"
-        grains["os_family"] = "FreeBSD"
-        showver = _parse_junos_showver(
-            subprocess.run(
-                ["/usr/sbin/cli", "show", "version"], stdout=subprocess.PIPE, check=True
-            ).stdout
-        )
-        grains.update(showver)
-    elif salt.utils.platform.is_proxy():
-        grains["kernel"] = "proxy"
-        grains["kernelrelease"] = "proxy"
-        grains["kernelversion"] = "proxy"
-        grains["osrelease"] = "proxy"
-        grains["os"] = "proxy"
-        grains["os_family"] = "proxy"
-        grains["osfullname"] = "proxy"
-    elif salt.utils.platform.is_windows():
+    if salt.utils.platform.is_windows():
         grains["os"] = "Windows"
         grains["os_family"] = "Windows"
         grains.update(_memdata(grains))
@@ -2371,8 +2351,6 @@ def locale_info():
     grains = {}
     grains["locale_info"] = {}
 
-    if salt.utils.platform.is_proxy():
-        return grains
 
     try:
         (
@@ -2418,8 +2396,6 @@ def hostname():
     global __FQDN__
     grains = {}
 
-    if salt.utils.platform.is_proxy():
-        return grains
 
     grains["localhost"] = socket.gethostname()
     if __FQDN__ is None:
@@ -2449,8 +2425,6 @@ def append_domain():
 
     grain = {}
 
-    if salt.utils.platform.is_proxy():
-        return grain
 
     if "append_domain" in __opts__:
         grain["append_domain"] = __opts__["append_domain"]
@@ -2476,8 +2450,6 @@ def ip_fqdn():
     """
     Return ip address and FQDN grains
     """
-    if salt.utils.platform.is_proxy():
-        return {}
 
     ret = {}
     ret["ipv4"] = salt.utils.network.ip_addrs(include_loopback=True)
@@ -2539,8 +2511,6 @@ def ip_interfaces():
     # Provides:
     #   ip_interfaces
 
-    if salt.utils.platform.is_proxy():
-        return {}
 
     ret = {}
     ifaces = _get_interfaces()
@@ -2567,8 +2537,6 @@ def ip4_interfaces():
     # Provides:
     #   ip_interfaces
 
-    if salt.utils.platform.is_proxy():
-        return {}
 
     ret = {}
     ifaces = _get_interfaces()
@@ -2592,8 +2560,6 @@ def ip6_interfaces():
     # Provides:
     #   ip_interfaces
 
-    if salt.utils.platform.is_proxy():
-        return {}
 
     ret = {}
     ifaces = _get_interfaces()
@@ -2782,8 +2748,6 @@ def _hw_data(osdata):
     .. versionadded:: 0.9.5
     """
 
-    if salt.utils.platform.is_proxy():
-        return {}
 
     grains = {}
 
@@ -2900,8 +2864,6 @@ def get_server_id():
     # Provides:
     #   server_id
 
-    if salt.utils.platform.is_proxy():
-        return {}
     id_ = __opts__.get("id", "")
     hash_ = int(hashlib.sha256(id_.encode()).hexdigest(), 16)
     return {"server_id": abs(hash_ % (2**31))}
@@ -2915,23 +2877,6 @@ def get_master():
     # Provides:
     #   master
     return {"master": __opts__.get("master", "")}
-
-
-def master_cluster_id():
-    """
-    Return the ``master_cluster_id`` grain, populated from the master's
-    auth response (``opts["master_cluster_id"]``).
-
-    Returns an empty dict (no grain) when the field is absent --- i.e.
-    when the master is not topology-enabled or has opted out of
-    publishing the grain via ``topology_push_cluster_grain: False``.
-    """
-    # Provides:
-    #   master_cluster_id
-    cluster_id = __opts__.get("master_cluster_id")
-    if not cluster_id:
-        return {}
-    return {"master_cluster_id": cluster_id}
 
 
 def default_gateway():

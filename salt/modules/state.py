@@ -45,7 +45,6 @@ from salt.exceptions import CommandExecutionError, SaltInvocationError
 from salt.loader import _format_cached_grains
 from salt.runners.state import orchestrate as _orchestrate
 
-__proxyenabled__ = ["*"]
 
 __outputter__ = {
     "sls": "highstate",

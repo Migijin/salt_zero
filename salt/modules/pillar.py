@@ -18,7 +18,6 @@ import salt.utils.yaml
 from salt.defaults import DEFAULT_TARGET_DELIM, NOT_SET
 from salt.exceptions import CommandExecutionError
 
-__proxyenabled__ = ["*"]
 
 log = logging.getLogger(__name__)
 

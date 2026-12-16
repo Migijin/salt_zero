@@ -3472,23 +3472,6 @@ class State:
             return running, pending
         return {}, pending
 
-    def call_beacons(self, chunks: Iterable[LowChunk], running: dict) -> dict:
-        """
-        Find all of the beacon routines and call the associated mod_beacon runs
-        """
-        beacons = (chunk for chunk in chunks if "beacon" in chunk)
-        mod_beacons = []
-        for chunk in beacons:
-            low = chunk.copy()
-            low["sfun"] = chunk["fun"]
-            low["fun"] = "mod_beacon"
-            low["__id__"] = f"beacon_{low['__id__']}"
-            self.dependency_dag.add_chunk(low, self._allow_aggregate(low, {}))
-            mod_beacons.append(low)
-        ret = self.call_chunks(mod_beacons)
-
-        running.update(ret)
-        return running
 
     def call_listen(self, chunks: Iterable[LowChunk], running: dict) -> dict:
         """
@@ -3624,7 +3607,6 @@ class State:
 
         ret = self.call_chunks(chunks, disabled_states=self.disabled_states)
         ret = self.call_listen(chunks, ret)
-        ret = self.call_beacons(chunks, ret)
 
         def _cleanup_accumulator_data():
             accum_data_path = os.path.join(
@@ -3772,45 +3754,24 @@ class State:
 
 
 class LazyAvailStates:
-    """
-    The LazyAvailStates lazily loads the list of states of available
-    environments.
+    """Defer the fileserver listing until a state glob needs it."""
 
-    This is particularly useful when top_file_merging_strategy=same and there
-    are many environments.
-    """
+    def __init__(self, hs):
+        self.hs = hs
+        self.states = None
 
-    def __init__(self, hs: BaseHighState):
-        self._hs = hs
-        self._avail: dict[Hashable, list[str] | None] = {"base": None}
-        self._filled = False
+    def __contains__(self, env):
+        return env == "base"
 
-    def _fill(self) -> None:
-        if self._filled:
-            return
-        for saltenv in self._hs._get_envs():
-            if saltenv not in self._avail:
-                self._avail[saltenv] = None
-        self._filled = True
-
-    def __contains__(self, saltenv: Hashable) -> bool:
-        if saltenv == "base":
-            return True
-        self._fill()
-        return saltenv in self._avail
-
-    def __getitem__(self, saltenv: Hashable) -> list[str]:
-        if saltenv != "base":
-            self._fill()
-        if (states := self._avail.get(saltenv)) is None:
-            states = self._hs.client.list_states(saltenv)
-            self._avail[saltenv] = states
-        return states
+    def __getitem__(self, env):
+        if env != "base":
+            raise KeyError(env)
+        if self.states is None:
+            self.states = self.hs.client.list_states("base")
+        return self.states
 
     def items(self):
-        self._fill()
-        ret = [(saltenv, self[saltenv]) for saltenv, _ in self._avail.items()]
-        return ret
+        return [("base", self["base"])]
 
 
 class BaseHighState:
@@ -3917,17 +3878,11 @@ class BaseHighState:
                 opts["state_top"] = salt.utils.url.create(mopts["state_top"][1:])
             else:
                 opts["state_top"] = salt.utils.url.create(mopts["state_top"])
-            opts["state_top_saltenv"] = mopts.get("state_top_saltenv", None)
             opts["nodegroups"] = mopts.get("nodegroups", {})
             opts["state_auto_order"] = mopts.get(
                 "state_auto_order", opts["state_auto_order"]
             )
             opts["file_roots"] = mopts["file_roots"]
-            opts["top_file_merging_strategy"] = mopts.get(
-                "top_file_merging_strategy", opts.get("top_file_merging_strategy")
-            )
-            opts["env_order"] = mopts.get("env_order", opts.get("env_order", []))
-            opts["default_top"] = mopts.get("default_top", opts.get("default_top"))
             opts["state_events"] = (
                 opts.get("state_events") or mopts.get("state_events") or False
             )
@@ -3940,341 +3895,39 @@ class BaseHighState:
             opts["jinja_trim_blocks"] = mopts.get("jinja_trim_blocks", False)
         return opts
 
-    def _get_envs(self):
-        """
-        Pull the file server environments out of the master options
-        """
-        envs = ["base"]
-        if "file_roots" in self.opts:
-            envs.extend([x for x in list(self.opts["file_roots"]) if x not in envs])
-        env_order = self.opts.get("env_order", [])
-        # Remove duplicates while preserving the order
-        members = set()
-        env_order = [
-            env for env in env_order if not (env in members or members.add(env))
-        ]
-        client_envs = self.client.envs()
-        if env_order and client_envs:
-            return [env for env in env_order if env in client_envs]
-
-        elif env_order:
-            return env_order
-        else:
-            envs.extend([env for env in client_envs if env not in envs])
-            return envs
-
     def get_tops(self, context=None):
-        """
-        Gather the top files
-        """
-        tops = DefaultOrderedDict(list)
-        include = DefaultOrderedDict(list)
-        done = DefaultOrderedDict(list)
-        found = 0  # did we find any contents in the top files?
-        # Gather initial top files
-        merging_strategy = self.opts["top_file_merging_strategy"]
-        if merging_strategy == "same" and not self.opts["saltenv"]:
-            if not self.opts["default_top"]:
-                raise SaltRenderError(
-                    "top_file_merging_strategy set to 'same', but no "
-                    "default_top configuration option was set"
-                )
-
-        if self.opts["saltenv"]:
-            contents = self.client.cache_file(
-                self.opts["state_top"], self.opts["saltenv"]
+        """Compile the local base top and its includes once each."""
+        if self.opts.get("saltenv") not in (None, "", "base"):
+            raise SaltRenderError("Only base is supported")
+        path = self.client.cache_file(self.opts["state_top"], "base")
+        pending = [path] if path else []
+        seen = set()
+        tops = []
+        for source in pending:
+            top = compile_template(
+                source, self.state.rend, self.state.opts["renderer"],
+                self.state.opts["renderer_blacklist"], self.state.opts["renderer_whitelist"],
+                saltenv="base", context=context,
             )
-            if contents:
-                found = 1
-                tops[self.opts["saltenv"]] = [
-                    compile_template(
-                        contents,
-                        self.state.rend,
-                        self.state.opts["renderer"],
-                        self.state.opts["renderer_blacklist"],
-                        self.state.opts["renderer_whitelist"],
-                        saltenv=self.opts["saltenv"],
-                        context=context,
-                    )
-                ]
-            else:
-                tops[self.opts["saltenv"]] = [{}]
-
-        else:
-            found = 0
-            state_top_saltenv = self.opts.get("state_top_saltenv", False)
-            if state_top_saltenv and not isinstance(state_top_saltenv, str):
-                state_top_saltenv = str(state_top_saltenv)
-
-            for saltenv in (
-                [state_top_saltenv] if state_top_saltenv else self._get_envs()
-            ):
-                contents = self.client.cache_file(self.opts["state_top"], saltenv)
-                if contents:
-                    found = found + 1
-                    tops[saltenv].append(
-                        compile_template(
-                            contents,
-                            self.state.rend,
-                            self.state.opts["renderer"],
-                            self.state.opts["renderer_blacklist"],
-                            self.state.opts["renderer_whitelist"],
-                            saltenv=saltenv,
-                            context=context,
-                        )
-                    )
-                else:
-                    tops[saltenv].append({})
-                    log.debug("No contents loaded for saltenv '%s'", saltenv)
-
-            if (
-                found > 1
-                and merging_strategy == "merge"
-                and not self.opts.get("env_order", None)
-            ):
-                log.warning(
-                    "top_file_merging_strategy is set to '%s' and "
-                    "multiple top files were found. Merging order is not "
-                    "deterministic, it may be desirable to either set "
-                    "top_file_merging_strategy to 'same' or use the "
-                    "'env_order' configuration parameter to specify the "
-                    "merging order.",
-                    merging_strategy,
-                )
-
-        if found == 0:
-            log.debug(
-                "No contents found in top file. If this is not expected, "
-                "verify that the 'file_roots' specified in 'etc/master' "
-                "are accessible. The 'file_roots' configuration is: %s",
-                repr(self.state.opts["file_roots"]),
-            )
-
-        # Search initial top files for includes
-        for saltenv, ctops in tops.items():
-            for ctop in ctops:
-                if "include" not in ctop:
-                    continue
-                for sls in ctop["include"]:
-                    include[saltenv].append(sls)
-                ctop.pop("include")
-        # Go through the includes and pull out the extra tops and add them
-        while include:
-            pops = []
-            for saltenv, states in include.items():
-                pops.append(saltenv)
-                if not states:
-                    continue
-                for sls_match in states:
-                    for sls in fnmatch.filter(self.avail[saltenv], sls_match):
-                        if sls in done[saltenv]:
-                            continue
-                        tops[saltenv].append(
-                            compile_template(
-                                self.client.get_state(sls, saltenv).get("dest", False),
-                                self.state.rend,
-                                self.state.opts["renderer"],
-                                self.state.opts["renderer_blacklist"],
-                                self.state.opts["renderer_whitelist"],
-                                saltenv,
-                                context=context,
-                            )
-                        )
-                        done[saltenv].append(sls)
-            for saltenv in pops:
-                if saltenv in include:
-                    include.pop(saltenv)
-        return tops
+            if not isinstance(top, dict):
+                raise SaltRenderError("Expected a mapping in the base top file")
+            for pattern in top.pop("include", []):
+                for sls in fnmatch.filter(self.avail["base"], pattern):
+                    if sls not in seen:
+                        seen.add(sls)
+                        pending.append(self.client.get_state(sls, "base").get("dest", False))
+            tops.append(top)
+        return {"base": tops}
 
     def merge_tops(self, tops):
-        """
-        Cleanly merge the top files
-        """
-        merging_strategy = self.opts["top_file_merging_strategy"]
-        try:
-            merge_attr = f"_merge_tops_{merging_strategy}"
-            merge_func = getattr(self, merge_attr)
-            if not callable(merge_func):
-                msg = f"'{merge_attr}' is not callable"
-                log.error(msg)
-                raise TypeError(msg)
-        except (AttributeError, TypeError):
-            log.warning(
-                "Invalid top_file_merging_strategy '%s', falling back to 'merge'",
-                merging_strategy,
-            )
-            merge_func = self._merge_tops_merge
-        return merge_func(tops)
-
-    def _merge_tops_merge(self, tops):
-        """
-        The default merging strategy. The base env is authoritative, so it is
-        checked first, followed by the remaining environments. In top files
-        from environments other than "base", only the section matching the
-        environment from the top file will be considered, and it too will be
-        ignored if that environment was defined in the "base" top file.
-        """
         top = DefaultOrderedDict(HashableOrderedDict)
-
-        # Check base env first as it is authoritative
-        base_tops = tops.pop("base", DefaultOrderedDict(HashableOrderedDict))
-        for ctop in base_tops:
-            for saltenv, targets in ctop.items():
-                if saltenv == "include":
-                    continue
-                try:
-                    for tgt in targets:
-                        top[saltenv][tgt] = ctop[saltenv][tgt]
-                except TypeError:
-                    raise SaltRenderError(
-                        "Unable to render top file. No targets found."
-                    )
-
-        for cenv, ctops in tops.items():
-            for ctop in ctops:
-                for saltenv, targets in ctop.items():
-                    if saltenv == "include":
-                        continue
-                    elif saltenv != cenv:
-                        log.debug(
-                            "Section for saltenv '%s' in the '%s' "
-                            "saltenv's top file will be ignored, as the "
-                            "top_file_merging_strategy is set to 'merge' "
-                            "and the saltenvs do not match",
-                            saltenv,
-                            cenv,
-                        )
-                        continue
-                    elif saltenv in top:
-                        log.debug(
-                            "Section for saltenv '%s' in the '%s' "
-                            "saltenv's top file will be ignored, as this "
-                            "saltenv was already defined in the 'base' top "
-                            "file",
-                            saltenv,
-                            cenv,
-                        )
-                        continue
-                    try:
-                        for tgt in targets:
-                            top[saltenv][tgt] = ctop[saltenv][tgt]
-                    except TypeError:
-                        raise SaltRenderError(
-                            "Unable to render top file. No targets found."
-                        )
-        return top
-
-    def _merge_tops_same(self, tops):
-        """
-        For each saltenv, only consider the top file from that saltenv. All
-        sections matching a given saltenv, which appear in a different
-        saltenv's top file, will be ignored.
-        """
-        top = DefaultOrderedDict(HashableOrderedDict)
-        for cenv, ctops in tops.items():
-            if all([x == {} for x in ctops]):
-                # No top file found in this env, check the default_top
-                default_top = self.opts["default_top"]
-                fallback_tops = tops.get(default_top, [])
-                if all([x == {} for x in fallback_tops]):
-                    # Nothing in the fallback top file
-                    log.error(
-                        "The '%s' saltenv has no top file, and the fallback "
-                        "saltenv specified by default_top (%s) also has no "
-                        "top file",
-                        cenv,
-                        default_top,
-                    )
-                    continue
-
-                for ctop in fallback_tops:
-                    for saltenv, targets in ctop.items():
-                        if saltenv != cenv:
-                            continue
-                        log.debug(
-                            "The '%s' saltenv has no top file, using the "
-                            "default_top saltenv (%s)",
-                            cenv,
-                            default_top,
-                        )
-                        for tgt in targets:
-                            top[saltenv][tgt] = ctop[saltenv][tgt]
-                        break
-                    else:
-                        log.error(
-                            "The '%s' saltenv has no top file, and no "
-                            "matches were found in the top file for the "
-                            "default_top saltenv (%s)",
-                            cenv,
-                            default_top,
-                        )
-
-                continue
-
-            else:
-                for ctop in ctops:
-                    for saltenv, targets in ctop.items():
-                        if saltenv == "include":
-                            continue
-                        elif saltenv != cenv:
-                            log.debug(
-                                "Section for saltenv '%s' in the '%s' "
-                                "saltenv's top file will be ignored, as the "
-                                "top_file_merging_strategy is set to 'same' "
-                                "and the saltenvs do not match",
-                                saltenv,
-                                cenv,
-                            )
-                            continue
-
-                        try:
-                            for tgt in targets:
-                                top[saltenv][tgt] = ctop[saltenv][tgt]
-                        except TypeError:
-                            raise SaltRenderError(
-                                "Unable to render top file. No targets found."
-                            )
-        return top
-
-    def _merge_tops_merge_all(self, tops):
-        """
-        Merge the top files into a single dictionary
-        """
-
-        def _read_tgt(tgt):
-            match_type = None
-            states = []
-            for item in tgt:
-                if isinstance(item, dict):
-                    match_type = item
-                if isinstance(item, str):
-                    states.append(item)
-            return match_type, states
-
-        top = DefaultOrderedDict(HashableOrderedDict)
-        for ctops in tops.values():
-            for ctop in ctops:
-                for saltenv, targets in ctop.items():
-                    if saltenv == "include":
-                        continue
-                    try:
-                        for tgt in targets:
-                            if tgt not in top[saltenv]:
-                                top[saltenv][tgt] = ctop[saltenv][tgt]
-                                continue
-                            m_type1, m_states1 = _read_tgt(top[saltenv][tgt])
-                            m_type2, m_states2 = _read_tgt(ctop[saltenv][tgt])
-                            merged = []
-                            match_type = m_type2 or m_type1
-                            if match_type is not None:
-                                merged.append(match_type)
-                            merged.extend(m_states1)
-                            merged.extend([x for x in m_states2 if x not in merged])
-                            top[saltenv][tgt] = merged
-                    except TypeError:
-                        raise SaltRenderError(
-                            "Unable to render top file. No targets found."
-                        )
+        for section in tops["base"]:
+            if set(section) - {"base"}:
+                raise SaltRenderError("Only base is supported")
+            if "base" in section:
+                if not isinstance(section["base"], dict):
+                    raise SaltRenderError("No targets found in base")
+                top["base"].update(section["base"])
         return top
 
     def verify_tops(self, tops):

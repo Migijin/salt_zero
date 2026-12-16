@@ -4,7 +4,6 @@ master settings
 """
 
 import salt.utils.data
-import salt.utils.sdb
 
 
 def get(key, default="", delimiter=":"):
@@ -37,4 +36,4 @@ def get(key, default="", delimiter=":"):
     if ret == "_|-":
         return default
     else:
-        return salt.utils.sdb.sdb_get(ret, __opts__)
+        return ret

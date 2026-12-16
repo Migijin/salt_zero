@@ -36,7 +36,6 @@ import salt.utils.error
 import salt.utils.event
 import salt.utils.files
 import salt.utils.jid
-import salt.utils.metrics
 import salt.utils.minions
 import salt.utils.network
 import salt.utils.platform
@@ -511,44 +510,21 @@ class LocalClient:
             print("Failed to connect to the Master, is the Salt Master running?")
             return {}
 
-        # If we order masters (via a syndic), don't short circuit if no minions
-        # are found.  Same for topology-forward-only publishes: when
-        # ``topology_enabled`` is set and the target names a non-local
-        # cluster via ``C@``, the originating master cannot know the
-        # peer-cluster minion ids at pub-time -- those return
-        # asynchronously via the topology forwarder.  Short-circuiting
-        # here on empty-local-match would hide every cross-cluster return
-        # the user is actually waiting on.
-        if not self.opts.get("order_masters") and not self.opts.get("topology_enabled"):
-            # Check for no minions
-            if not pub_data["minions"]:
-                print(
-                    "No minions matched the target. "
-                    "No command was sent, no jid was assigned."
-                )
-                return {}
+        if not pub_data["minions"]:
+            print(
+                "No minions matched the target. "
+                "No command was sent, no jid was assigned."
+            )
+            return {}
 
         # don't install event subscription listeners when the request is asynchronous
         # and doesn't care. this is important as it will create event leaks otherwise
         if not listen:
             return pub_data
 
-        if self.opts.get("order_masters"):
-            self.event.subscribe("syndic/.*/{}".format(pub_data["jid"]), "regex")
 
         self.event.subscribe("salt/job/{}".format(pub_data["jid"]))
 
-        # Phase 2 of RFC pub-ack-complete: originator-side consumption of
-        # topology/pub-ack + topology/pub-complete.  Gated on both the
-        # consumer opt (semantic change to the wait-loop exit condition)
-        # and cluster_id (a non-cluster master cannot originate topology
-        # frames so there is nothing to consume).  See
-        # doc/topics/master-topology/rfc-pub-ack-complete.md.
-        if self.opts.get("topology_pub_ack_consumer") and self.opts.get("cluster_id"):
-            self.event.subscribe(
-                "salt/topology/pub-(ack|complete)/{}".format(pub_data["jid"]),
-                "regex",
-            )
 
         return pub_data
 
@@ -1332,7 +1308,6 @@ class LocalClient:
         # Float start kept solely for the ``salt.job.duration`` histogram.
         # Keep the integer ``start`` above intact so the existing timeout
         # arithmetic isn't perturbed.
-        _metric_start = time.time()
 
         # timeouts per minion, id_ -> timeout time
         minion_timeouts = {}
@@ -1353,47 +1328,12 @@ class LocalClient:
         # Wait for the hosts to check in
         last_time = False
         # iterator for this job's return
-        if self.opts["order_masters"]:
-            # If we are a MoM, we need to gather expected minions from downstreams masters.
-            ret_iter = self.get_returns_no_block(f"(salt/job|syndic/.*)/{jid}", "regex")
-        else:
-            ret_iter = self.get_returns_no_block(f"salt/job/{jid}")
+        ret_iter = self.get_returns_no_block(f"salt/job/{jid}")
         # iterator for the info of this job
         jinfo_iter = []
         # open event jids that need to be un-subscribed from later
         open_jids = set()
         timeout_at = time.time() + timeout
-        gather_syndic_wait = time.time() + self.opts["syndic_wait"]
-
-        # Phase 2 of RFC pub-ack-complete: originator-side consumption of
-        # topology/pub-ack + topology/pub-complete.  Gated on both the
-        # consumer opt and cluster_id (a non-cluster master cannot
-        # originate topology frames).  See
-        # doc/topics/master-topology/rfc-pub-ack-complete.md.
-        topology_consumer_active = bool(
-            self.opts.get("topology_pub_ack_consumer") and self.opts.get("cluster_id")
-        )
-        # Expected set grows as pub-ack frames arrive from peers.  The
-        # publisher's own local matcher output (``minions``) seeds it.
-        topo_expected_set = set(minions) if topology_consumer_active else set()
-        # Set of origin_cluster_id of peers that have emitted a pub-ack.
-        topo_peers_acked = set()
-        # Set of origin_cluster_id of peers that have emitted a pub-complete.
-        topo_peers_complete = set()
-        # ``origin_cluster_id -> [minion_id, ...]`` reported missed in
-        # pub-complete by each peer.  Surfaced to the caller via
-        # ``self._last_topology_missed_by_peer`` after the loop returns.
-        topo_missed_by_peer = {}
-        if topology_consumer_active:
-            topo_iter = self.get_returns_no_block(
-                f"salt/topology/pub-(ack|complete)/{jid}", "regex"
-            )
-            topo_pub_ack_deadline = time.time() + float(
-                self.opts.get("topology_wait", 2.0)
-            )
-        else:
-            topo_iter = None
-            topo_pub_ack_deadline = 0.0
         # are there still minions running the job out there
         # start as True so that we ping at least once
         minions_running = True
@@ -1442,14 +1382,6 @@ class LocalClient:
                         display_id,
                     )
                     continue
-                salt.utils.metrics.histogram(
-                    "salt.job.duration",
-                    description="CLI-to-master-return wall-clock per minion return.",
-                    unit="ms",
-                ).record(
-                    (time.time() - _metric_start) * 1000.0,
-                    attributes={"fun": raw["data"].get("fun", "")},
-                )
                 if kwargs.get("raw", False):
                     found.add(display_id)
                     yield raw
@@ -1467,115 +1399,12 @@ class LocalClient:
                     log.debug("jid %s return from %s", jid, display_id)
                     yield ret
 
-            # Drain topology/pub-ack + topology/pub-complete frames.
-            # Each pub-ack grows ``topo_expected_set`` by the peer's
-            # matched_minion_ids list and records the peer's cluster_id
-            # in ``topo_peers_acked``.  Each pub-complete records the
-            # peer in ``topo_peers_complete`` and captures its
-            # ``missed`` list.  See RFC pub-ack-complete, "Originator
-            # aggregation" section.
-            if topology_consumer_active:
-                for raw in topo_iter:
-                    if raw is None:
-                        break
-                    tag = raw.get("tag", "")
-                    data = raw.get("data") or {}
-                    topo_info = data.get("topology") or {}
-                    origin = topo_info.get("origin")
-                    if tag.startswith("salt/topology/pub-ack/"):
-                        matched = data.get("matched_minion_ids")
-                        if isinstance(matched, list):
-                            topo_expected_set.update(matched)
-                        if origin:
-                            topo_peers_acked.add(origin)
-                        log.debug(
-                            "jid %s pub-ack from %s matched=%s",
-                            jid,
-                            origin,
-                            matched,
-                        )
-                    elif tag.startswith("salt/topology/pub-complete/"):
-                        if origin:
-                            topo_peers_complete.add(origin)
-                            missed = data.get("missed")
-                            if isinstance(missed, list) and missed:
-                                topo_missed_by_peer[origin] = list(missed)
-                        log.debug(
-                            "jid %s pub-complete from %s missed=%s",
-                            jid,
-                            origin,
-                            data.get("missed"),
-                        )
-
-            # if we have all of the returns (and we aren't a syndic), no need for anything fancy
-            #
-            # Topology forwarding (:mod:`salt.topology`) carries publishes
-            # to peer-cluster minions whose ids this master cannot
-            # pre-enumerate at pub time -- a ``C@west`` publish from east
-            # arrives here with ``minions=set()``.  Peer-cluster returns
-            # stream in later as ``salt/job/<jid>/ret/<id>`` events, and
-            # the row-handling loop above adds each id to ``found``.
-            # Without the ``len(minions) > 0`` guard below, ``found >=
-            # minions`` is a trivial ``0 >= 0`` on the first iteration
-            # and the loop exits before any peer-cluster return has had
-            # time to arrive.  Local topology publishes (non-empty
-            # ``minions`` populated from a glob match) still short-circuit
-            # as usual once every expected minion has returned.
-            #
-            # Topology pub-ack-complete early-exit (RFC Phase 2): when
-            # ``topology_pub_ack_consumer`` is on and we have a cluster_id,
-            # exit as soon as returned_set >= expected_set (happy path) or
-            # every ack'd peer has sent pub-complete AND the pub-ack
-            # grace window has elapsed (so a late-arriving peer's ack
-            # does not get skipped).  The generic ``--timeout`` branch
-            # still catches silent peers.
-            if topology_consumer_active:
-                if topo_expected_set and found >= topo_expected_set:
-                    log.debug(
-                        "jid %s topology happy-path exit: returned_set covers "
-                        "expected_set=%s",
-                        jid,
-                        topo_expected_set,
-                    )
-                    break
-                if (
-                    topo_peers_acked
-                    and topo_peers_complete >= topo_peers_acked
-                    and time.time() > topo_pub_ack_deadline
-                ):
-                    log.debug(
-                        "jid %s topology peers-complete exit: peers_complete=%s "
-                        "peers_acked=%s",
-                        jid,
-                        topo_peers_complete,
-                        topo_peers_acked,
-                    )
-                    break
             if (
                 len(found.intersection(minions)) >= len(minions)
-                and not self.opts["order_masters"]
-                and not (self.opts.get("topology_enabled") and len(minions) == 0)
             ):
                 # All minions have returned, break out of the loop
                 log.debug("jid %s found all minions %s", jid, found)
                 break
-            elif (
-                len(found.intersection(minions)) >= len(minions)
-                and self.opts["order_masters"]
-            ):
-                if (
-                    len(found) >= len(minions)
-                    and len(minions) > 0
-                    and time.time() > gather_syndic_wait
-                ):
-                    # There were some minions to find and we found them
-                    # However, this does not imply that *all* masters have yet responded with expected minion lists.
-                    # Therefore, continue to wait up to the syndic_wait period (calculated in gather_syndic_wait) to see
-                    # if additional lower-level masters deliver their lists of expected
-                    # minions.
-                    break
-            # If we get here we may not have gathered the minion list yet. Keep waiting
-            # for all lower-level masters to respond with their minion lists
 
             # let start the timeouts for all remaining minions
 
@@ -1612,9 +1441,6 @@ class LocalClient:
                         "salt/job/{}".format(jinfo["jid"])
                     )
                 timeout_at = time.time() + gather_job_timeout
-                # if you are a syndic, wait a little longer
-                if self.opts["order_masters"]:
-                    timeout_at += self.opts.get("syndic_wait", 1)
 
             # check for minions that are running the job still
             for raw in jinfo_iter:
@@ -1647,9 +1473,6 @@ class LocalClient:
                 # TODO: move to a library??
                 if "minions" in raw.get("data", {}):
                     minions.update(raw["data"]["minions"])
-                    continue
-                if "syndic" in raw.get("data", {}):
-                    minions.update(raw["syndic"])
                     continue
                 if "return" not in raw.get("data", {}):
                     continue
@@ -1705,19 +1528,6 @@ class LocalClient:
             for jid in open_jids:
                 self.event.unsubscribe(jid)
 
-        # Surface the pub-complete ``missed`` lists for post-loop
-        # inspection.  Callers that care (e.g. a CLI wrapper rendering
-        # per-peer failure context) read ``self._last_topology_missed_by_peer``
-        # after the generator has exhausted.  Dict is keyed by the peer
-        # cluster_id so operators can distinguish "peer east-sub timed
-        # out on 2 of its minions" from "CLI never heard from east-sub."
-        # Underscore prefix avoids clashing with real minion ids in any
-        # downstream dict merge.  See RFC pub-ack-complete, "Originator
-        # aggregation" + Phase 2.
-        self._last_topology_missed_by_peer = topo_missed_by_peer
-        self._last_topology_peers_acked = set(topo_peers_acked)
-        self._last_topology_peers_complete = set(topo_peers_complete)
-        self._last_topology_expected_set = set(topo_expected_set)
 
         if expect_minions:
             yield from _iter_failed_missing_returns(self.opts, found, minions - found)
@@ -2058,26 +1868,22 @@ class LocalClient:
                             }
                         }
                     else:
-                        # don't report syndics as unresponsive minions
-                        if not os.path.exists(
-                            os.path.join(self.opts["syndic_dir"], id_)
-                        ):
-                            yield {
-                                id_: {
-                                    "out": "no_return",
-                                    "ret": (
-                                        "Minion did not return. [No response]\nThe"
-                                        " minions may not have all finished running and"
-                                        " any remaining minions will return upon"
-                                        " completion. To look up the return data for"
-                                        " this job later, run the following"
-                                        " command:\n\nsalt-run jobs.lookup_jid {}".format(
-                                            jid
-                                        )
-                                    ),
-                                    "retcode": salt.defaults.exitcodes.EX_GENERIC,
-                                }
+                        yield {
+                            id_: {
+                                "out": "no_return",
+                                "ret": (
+                                    "Minion did not return. [No response]\nThe"
+                                    " minions may not have all finished running and"
+                                    " any remaining minions will return upon"
+                                    " completion. To look up the return data for"
+                                    " this job later, run the following"
+                                    " command:\n\nsalt-run jobs.lookup_jid {}".format(
+                                        jid
+                                    )
+                                ),
+                                "retcode": salt.defaults.exitcodes.EX_GENERIC,
                             }
+                        }
                 elif "error" in min_ret:
                     raise AuthorizationError("Authorization error occurred")
                 else:
@@ -2203,9 +2009,6 @@ class LocalClient:
 
         payload_kwargs["user"] = self.salt_user
 
-        # If we're a syndication master, pass the timeout
-        if self.opts["order_masters"]:
-            payload_kwargs["to"] = timeout
 
         return payload_kwargs
 
@@ -2319,11 +2122,6 @@ class LocalClient:
         # 'jid'`` on the return below and cmd_async would wrap it as
         # ``SaltClientError: 'jid'``, which is useless to operators.
         load_dict = payload.get("load") if isinstance(payload, dict) else None
-        if isinstance(load_dict, dict) and load_dict.get("cluster_retry"):
-            raise SaltClientError(
-                "Master is not ready; cluster consensus still forming. "
-                "Retry the command once the cluster is ready."
-            )
 
         return {"jid": payload["load"]["jid"], "minions": payload["load"]["minions"]}
 
@@ -2437,11 +2235,6 @@ class LocalClient:
         # 'jid'`` on the return below and cmd_async would wrap it as
         # ``SaltClientError: 'jid'``, which is useless to operators.
         load_dict = payload.get("load") if isinstance(payload, dict) else None
-        if isinstance(load_dict, dict) and load_dict.get("cluster_retry"):
-            raise SaltClientError(
-                "Master is not ready; cluster consensus still forming. "
-                "Retry the command once the cluster is ready."
-            )
 
         return {"jid": payload["load"]["jid"], "minions": payload["load"]["minions"]}
 
@@ -2455,8 +2248,6 @@ class LocalClient:
     # pylint: enable=W1701
 
     def _clean_up_subscriptions(self, job_id):
-        if self.opts.get("order_masters"):
-            self.event.unsubscribe(f"syndic/.*/{job_id}", "regex")
         self.event.unsubscribe(f"salt/job/{job_id}")
 
     def destroy(self):
@@ -2695,11 +2486,6 @@ class RemoteClient(LocalClient):
         # ``SaltClientError: 'jid'``, which is useless to operators.
         # Mirrors the same handling in LocalClient.pub / pub_async.
         load_dict = payload.get("load") if isinstance(payload, dict) else None
-        if isinstance(load_dict, dict) and load_dict.get("cluster_retry"):
-            raise SaltClientError(
-                "Master is not ready; cluster consensus still forming. "
-                "Retry the command once the cluster is ready."
-            )
 
         result = {"jid": payload["load"]["jid"], "minions": payload["load"]["minions"]}
 

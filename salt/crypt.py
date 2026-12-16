@@ -37,7 +37,6 @@ import salt.utils.event
 import salt.utils.files
 import salt.utils.platform
 import salt.utils.rsax931
-import salt.utils.sdb
 import salt.utils.stringutils
 import salt.utils.user
 import salt.utils.verify
@@ -668,31 +667,7 @@ class MasterKeys(dict):
         # master.pem/pub can be removed
         self.master_id = self.opts["id"].removesuffix("_master")
 
-        self.cluster_pub_path = None
-        self.cluster_rsa_path = None
-        self.cluster_key = None
         # XXX
-        if self.opts["cluster_id"]:
-            self.cluster_pub_path = os.path.join(
-                self.opts["cluster_pki_dir"], "cluster.pub"
-            )
-            self.cluster_rsa_path = os.path.join(
-                self.opts["cluster_pki_dir"], "cluster.pem"
-            )
-            if self.opts["cluster_pki_dir"] != self.opts["pki_dir"]:
-                # ``cluster_peers`` is configured with bare master names (the
-                # hostnames or IPs that other masters reach this node on), so
-                # the shared peer pubkey must be stored under the same bare
-                # name.  ``apply_master_config`` appends ``_master`` to
-                # ``opts["id"]`` when the operator does not configure ``id``
-                # explicitly; strip it back off so the file the cluster
-                # channel server looks up matches what gets written here.
-                # See https://github.com/saltstack/salt/issues/68462.
-                self.cluster_shared_path = os.path.join(
-                    self.opts["cluster_pki_dir"],
-                    "peers",
-                    f"{self.master_id}.pub",
-                )
             # Note: cluster_key setup is handled in _setup_keys() after
             # master keys are initialized. Calling it here would fail because
             # the master key has not been generated yet when autocreate=True,
@@ -731,9 +706,7 @@ class MasterKeys(dict):
         return {"opts": self.opts}
 
     def _setup_keys(self):
-        # it's important to init this even if cluster_id is enabled so that on
-        # initial start the master's non cluster key is generated
-        key_pass = salt.utils.sdb.sdb_get(self.opts["key_pass"], self.opts)
+        key_pass = self.opts["key_pass"]
 
         if self.cache.contains("master_keys", f"{self.master_id}.pem"):
             self.master_key = self.key = self.find_or_create_keys(
@@ -764,13 +737,6 @@ class MasterKeys(dict):
                         os.path.join(self.opts["pki_dir"], "master.pub"),
                     )
 
-        if self.opts["cluster_id"]:
-            self.check_master_shared_pub()
-            key_pass = salt.utils.sdb.sdb_get(self.opts["cluster_key_pass"], self.opts)
-            self.cluster_key = self.key = self.find_or_create_keys(
-                name="cluster",
-                passphrase=key_pass,
-            )
 
         if self.opts["master_sign_pubkey"]:
             # if only the signature is available, use that
@@ -807,9 +773,7 @@ class MasterKeys(dict):
             # create a new signing key-pair to sign the masters
             # auth-replies when a minion tries to connect
             else:
-                key_pass = salt.utils.sdb.sdb_get(
-                    self.opts["signing_key_pass"], self.opts
-                )
+                key_pass = self.opts["signing_key_pass"]
                 self.sign_key = self.find_or_create_keys(
                     name=self.opts["master_sign_key_name"], passphrase=key_pass
                 )
@@ -873,10 +837,7 @@ class MasterKeys(dict):
         Return the string representation of a public key
         in the pki-directory
         """
-        if self.opts["cluster_id"]:
-            key = "cluster.pub"
-        else:
-            key = f"{self.master_id}.pub"
+        key = f"{self.master_id}.pub"
 
         # XXX We should always have a key present when this is called, if not
         # it's an error.
@@ -892,39 +853,6 @@ class MasterKeys(dict):
 
         return clean_key(self.cache.fetch("master_keys", key))
 
-    def check_master_shared_pub(self):
-        """
-        Check the status of the master's shared public key.
-
-        If the shared master key does not exist, write this master's public key
-        to the shared location. Otherwise validate the shared key matches our
-        key. Failed validation raises MasterExit
-        """
-        if self.opts["keys.cache_driver"] == "localfs_key":
-            shared_path = os.path.join(
-                self.opts["cluster_pki_dir"], "peers", f"{self.master_id}.pub"
-            )
-        else:
-            shared_path = f"{self.opts['keys.cache_driver']}:master_keys/peers/{self.master_id}.pub"
-
-        shared_pub = self.cache.fetch("master_keys", f"peers/{self.master_id}.pub")
-        # the non-clustered master key can live in both places depending on if
-        # a shared backend or not. see comment in __init__
-        master_pub = self.cache.fetch("master_keys", f"{self.master_id}.pub")
-        if not master_pub:
-            master_pub = self.cache.fetch("master_keys", "master.pub")
-
-        if shared_pub:
-            if master_pub and shared_pub != master_pub:
-                message = (
-                    f"Shared key does not match, remove it to continue: {shared_path}"
-                )
-                log.error(message)
-                raise MasterExit(message)
-        elif master_pub:
-            # permissions
-            log.debug("Writing shared key %s", shared_path)
-            self.cache.store("master_keys", f"peers/{self.master_id}.pub", master_pub)
 
     def gen_signature(self, priv=None, pub=None, sign_path=None, algorithm=None):
         """
@@ -990,55 +918,19 @@ class MasterKeys(dict):
         """
         proxy to PrivateKey.sign
         """
-        self._maybe_reload_cluster_key()
         return self.key.sign(*args, **kwargs)
 
-    def _maybe_reload_cluster_key(self):
-        # The join-reply install path in ``MasterPubServerChannel`` rewrites
-        # ``cluster.pem`` in place when the founder's bytes arrive.  MWorker
-        # processes that ``_setup_keys()`` ran before that install still hold
-        # the bootstrap ``PrivateKey`` in ``self.key``, but ``get_pub_str()``
-        # already reads the current founder's ``cluster.pub`` from disk --
-        # so the pub we serve to the minion and the priv we decrypt the
-        # minion's token with come from different key pairs and every auth
-        # fails with ``Decryption failed``.  Reread from disk on each
-        # decrypt and swap ``self.key`` when the bytes have changed.
-        if not self.opts.get("cluster_id"):
-            return
-        try:
-            pem_bytes = self.cache.fetch("master_keys", "cluster.pem")
-        except Exception:  # pylint: disable=broad-except
-            return
-        if not pem_bytes:
-            return
-        if isinstance(pem_bytes, str):
-            pem_bytes_b = pem_bytes.encode()
-        else:
-            pem_bytes_b = pem_bytes
-        fp = hashlib.sha256(pem_bytes_b).hexdigest()
-        if getattr(self, "_cluster_key_fp", None) == fp:
-            return
-        try:
-            new_key = PrivateKey.from_str(pem_bytes)
-        except Exception:  # pylint: disable=broad-except
-            log.exception("Failed to reload cluster_key from disk")
-            return
-        self.cluster_key = new_key
-        self.key = new_key
-        self._cluster_key_fp = fp
 
     def decrypt(self, *args, **kwargs):
         """
         proxy to PrivateKey.decrypt
         """
-        self._maybe_reload_cluster_key()
         return self.key.decrypt(*args, **kwargs)
 
     def encrypt(self, *args, **kwargs):
         """
         proxy to PrivateKey.encrypt
         """
-        self._maybe_reload_cluster_key()
         return self.key.encrypt(*args, **kwargs)
 
     def fetch(self, name):
@@ -1056,144 +948,6 @@ class MasterKeys(dict):
             return PublicKey.from_str(key)
         else:
             return key
-
-
-class MasterIdentityKey:
-    """
-    The topology master-identity keypair.
-
-    Thin reader/writer for the keypair used by master-topology
-    handshakes.  Separate from the master's existing ``master.pub``
-    /``master.pem`` (which signs publishes to minions):
-
-    * On a non-clustered master, generated lazily on first
-      ``topology_enabled`` start and persisted to
-      ``pki_dir/master/master_identity.{pub,pem}``.
-    * On a clustered master, the keypair is written at Raft
-      bootstrap time via the ``MASTER_IDENTITY_KEY`` log entry;
-      local persistence happens inside the Raft state-machine's
-      apply handler.  Any peer in the cluster can present the key
-      during peer-master handshakes.
-
-    This class is a pure reader/writer: lifecycle (first-generate,
-    rotation, replication) is owned by ``TopologyStateMachine``.
-    """
-
-    PUB_NAME = "master_identity.pub"
-    PRIV_NAME = "master_identity.pem"
-    PUB_MODE = 0o444
-    PRIV_MODE = 0o400
-
-    def __init__(self, opts):
-        if not opts.get("pki_dir"):
-            raise ValueError("MasterIdentityKey requires opts['pki_dir']")
-        self.opts = opts
-        self._pki_dir = os.path.join(opts["pki_dir"], "master")
-        self.pub_path = os.path.join(self._pki_dir, self.PUB_NAME)
-        self.priv_path = os.path.join(self._pki_dir, self.PRIV_NAME)
-
-    def exists(self):
-        """Return True iff both the pub and priv files are on disk."""
-        return os.path.isfile(self.pub_path) and os.path.isfile(self.priv_path)
-
-    def load(self):
-        """
-        Return ``(pub_pem, priv_pem)`` as bytes.
-
-        Raises ``FileNotFoundError`` (via ``open``) when either file
-        is absent; callers should guard with :meth:`exists` or catch.
-        """
-        with salt.utils.files.fopen(self.pub_path, "rb") as fp:
-            pub_pem = fp.read()
-        with salt.utils.files.fopen(self.priv_path, "rb") as fp:
-            priv_pem = fp.read()
-        return pub_pem, priv_pem
-
-    def write(self, pub_pem, priv_pem):
-        """
-        Persist the keypair with strict permissions (0400 priv,
-        0444 pub).  Idempotent: if the on-disk content already
-        matches, neither file is re-written and mtimes are preserved.
-        """
-        if not isinstance(pub_pem, bytes) or not isinstance(priv_pem, bytes):
-            raise TypeError("pub_pem and priv_pem must be bytes")
-        if not os.path.isdir(self._pki_dir):
-            os.makedirs(self._pki_dir, exist_ok=True)
-        if not os.access(self._pki_dir, os.W_OK):
-            raise OSError(
-                'Write access denied to "{}" for user "{}".'.format(
-                    os.path.abspath(self._pki_dir), getpass.getuser()
-                )
-            )
-        self._write_if_changed(self.priv_path, priv_pem, self.PRIV_MODE)
-        self._write_if_changed(self.pub_path, pub_pem, self.PUB_MODE)
-
-    @staticmethod
-    def _write_if_changed(path, data, mode):
-        """
-        Write ``data`` to ``path`` with ``mode`` unless the existing
-        file already contains the same bytes with the same mode.  The
-        file is created with a restrictive umask so bytes-on-disk
-        never widen past ``mode`` even for an instant.
-        """
-        if os.path.isfile(path):
-            try:
-                with salt.utils.files.fopen(path, "rb") as fp:
-                    existing = fp.read()
-            except OSError:
-                existing = None
-            if existing == data:
-                current_mode = stat.S_IMODE(os.stat(path).st_mode)
-                if current_mode == mode:
-                    return
-                os.chmod(path, mode)
-                return
-            # The private key is written 0400 and would otherwise be
-            # unopenable for writing on rotation; remove it first so
-            # the open() below can create a fresh file with a
-            # restrictive umask.
-            #
-            # Windows semantics: a 0400 file is read-only in NTFS and
-            # ``os.unlink`` raises ``PermissionError``.  Clear the
-            # read-only attribute first so the unlink succeeds and
-            # the subsequent write does not blow up with
-            # ``[Errno 13] Permission denied`` / ``[WinError 5]``.
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-        with salt.utils.files.set_umask(0o277):
-            with salt.utils.files.fopen(path, "wb") as fp:
-                fp.write(data)
-        os.chmod(path, mode)
-
-    def fingerprint(self):
-        """
-        Return the public-key fingerprint using ``opts["hash_type"]``
-        (default ``sha256``).  Returns an empty string if the key is
-        not yet on disk, matching :func:`salt.utils.crypt.pem_finger`.
-        """
-        sum_type = self.opts.get("hash_type", "sha256")
-        return salt.utils.crypt.pem_finger(path=self.pub_path, sum_type=sum_type)
-
-    def generate(self, key_size=None):
-        """
-        Generate a fresh RSA keypair and return ``(pub_pem, priv_pem)``
-        as bytes.  Does NOT write to disk; the caller (or
-        :class:`TopologyStateMachine`) is responsible for persistence.
-
-        ``key_size`` defaults to ``opts["keysize"]`` or 2048.
-        """
-        bits = key_size or self.opts.get("keysize") or 2048
-        priv_str, pub_str = gen_keys(bits)
-        return (
-            salt.utils.stringutils.to_bytes(pub_str),
-            salt.utils.stringutils.to_bytes(priv_str),
-        )
 
 
 def _auth_singleton_key(opts):
@@ -1296,11 +1050,6 @@ class AsyncAuth:
             self.pub_path = os.path.join(self.opts["pki_dir"], "client.pub")
             self.rsa_path = os.path.join(self.opts["pki_dir"], "client.pem")
             self.mpub = "client_master.pub"
-        elif self.opts["__role"] == "syndic":
-            # Syndic (master of masters)
-            self.pub_path = os.path.join(self.opts["pki_dir"], "minion.pub")
-            self.rsa_path = os.path.join(self.opts["pki_dir"], "minion.pem")
-            self.mpub = "syndic_master.pub"
         else:
             # Regular minion (default)
             self.pub_path = os.path.join(self.opts["pki_dir"], "minion.pub")
@@ -1863,40 +1612,16 @@ class AsyncAuth:
                 )
                 return "retry"
 
-        if self.opts.get("syndic_master", False):  # Is syndic
-            syndic_finger = self.opts.get(
-                "syndic_finger", self.opts.get("master_finger", False)
-            )
-            if syndic_finger:
-                if (
-                    salt.utils.crypt.pem_finger(
-                        path=m_pub_fn, sum_type=self.opts["hash_type"]
-                    )
-                    != syndic_finger
-                ):
-                    self._finger_fail(syndic_finger, m_pub_fn)
-        else:
-            if self.opts.get("master_finger", False):
-                if (
-                    salt.utils.crypt.pem_finger(
-                        path=m_pub_fn, sum_type=self.opts["hash_type"]
-                    )
-                    != self.opts["master_finger"]
-                ):
-                    self._finger_fail(self.opts["master_finger"], m_pub_fn)
+        if self.opts.get("master_finger", False):
+            if (
+                salt.utils.crypt.pem_finger(
+                    path=m_pub_fn, sum_type=self.opts["hash_type"]
+                )
+                != self.opts["master_finger"]
+            ):
+                self._finger_fail(self.opts["master_finger"], m_pub_fn)
 
         auth["publish_port"] = payload["publish_port"]
-        # Lift ``cluster_id`` from the auth response whenever the master
-        # publishes it.  The master's ``_topology_cluster_id_for_auth``
-        # already gates on ``topology_enabled`` + ``topology_push_cluster_grain``
-        # (both master-side opts).  Gating a second time on the MINION's
-        # opts is wrong: ``topology_enabled`` and ``topology_push_cluster_grain``
-        # are master-side knobs with no minion-side config schema entries,
-        # so they are always falsy on a minion --- the grain never
-        # arrives.  Downstream ``_store_master_cluster_id`` is additive,
-        # so lifting an absent field is a no-op.
-        if "cluster_id" in payload:
-            auth["cluster_id"] = payload["cluster_id"]
         return auth
 
     def get_keys(self):
@@ -1920,7 +1645,6 @@ class AsyncAuth:
                     cache_key_priv = "client.pem"
                     cache_key_pub = "client.pub"
                 else:
-                    # minion/syndic use minion keys
                     cache_key_priv = "minion.pem"
                     cache_key_pub = "minion.pub"
 
@@ -2285,10 +2009,7 @@ class AsyncAuth:
         # opt isn't populated.
         default_conf = "/etc/salt/client" if role == "client" else "/etc/salt/minion"
         conf_file = self.opts.get("conf_file") or default_conf
-        # The opt name differs when the sign-in is going through the
-        # syndic branch (see :meth:`handle_signin_response`); report
-        # whichever opt the operator actually set.
-        opt_key = "syndic_finger" if self.opts.get("syndic_master") else "master_finger"
+        opt_key = "master_finger"
         # A length mismatch on the two fingerprint strings almost
         # always means the configured value was produced with a
         # different hash algorithm than the local ``hash_type`` opt.
@@ -2389,12 +2110,7 @@ class SAuth(AsyncAuth):
         self.rsa_path = os.path.join(self.opts["pki_dir"], "minion.pem")
         self._private_key = None
         self._creds = None
-        if "syndic_master" in self.opts:
-            self.mpub = "syndic_master.pub"
-        elif "alert_master" in self.opts:
-            self.mpub = "monitor_master.pub"
-        else:
-            self.mpub = "minion_master.pub"
+        self.mpub = "minion_master.pub"
         if not os.path.isfile(self.pub_path):
             self.get_keys()
 
@@ -2556,46 +2272,6 @@ class Crypticle:
         # Return data must be a base64-encoded string, not a unicode type
         return b64key.replace("\n", "")
 
-    @classmethod
-    def derive_session_key(
-        cls, cluster_pem_bytes, cluster_aes, minion_id, key_size=192
-    ):
-        """
-        Derive a per-minion session key from the cluster RSA private key
-        (``cluster.pem``) via HKDF-SHA256, with ``cluster_aes`` used as the
-        HKDF salt so a cluster-wide aes rotation rotates every derived
-        session key.
-
-        ``cluster.pem`` is distributed master-to-master via
-        ``cluster/peer/join-reply`` and never appears in a minion auth
-        reply, so minions cannot derive each other's session keys even
-        though they all share ``cluster_aes`` (which they receive in
-        order to decrypt publish-channel broadcasts).  Every peer master
-        has ``cluster.pem`` plus the current ``cluster_aes``, so each one
-        derives an identical session key for the same minion without any
-        replication of the per-minion ``sessions/<minion>`` file.
-
-        Returns the same base64-encoded shape as
-        :meth:`generate_key_string` so callers can feed it to
-        ``Crypticle(opts, key_string)`` unchanged.
-        """
-        if not isinstance(cluster_aes, bytes):
-            cluster_aes = salt.utils.stringutils.to_bytes(cluster_aes)
-        if not isinstance(cluster_pem_bytes, bytes):
-            cluster_pem_bytes = salt.utils.stringutils.to_bytes(cluster_pem_bytes)
-        # SHA-256 of cluster.pem compacts the IKM to 32 bytes with no
-        # security loss and avoids feeding a multi-kilobyte PEM into
-        # HKDF-Extract on every cache miss.
-        ikm = hashlib.sha256(cluster_pem_bytes).digest()
-        hkdf = HKDF(
-            algorithm=hashes.SHA256(),
-            length=key_size // 8 + cls.SIG_SIZE,
-            salt=cluster_aes,
-            info=b"salt-cluster-session-key/"
-            + salt.utils.stringutils.to_bytes(minion_id),
-        )
-        key = hkdf.derive(ikm)
-        return base64.b64encode(key).decode("utf-8").replace("\n", "")
 
     @classmethod
     def write_key(cls, path, key_size=192):

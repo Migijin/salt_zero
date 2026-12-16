@@ -1,5 +1,4 @@
 # Runtime requirements including security floors on transitive dependencies.
-attrs>=26.1.0; python_version >= '3.10'
 certifi>=2026.10.23
 cffi>=2.0.0,<2.1.0; python_version < '3.10'
 cffi>=2.0.0; python_version >= '3.10'
@@ -10,17 +9,12 @@ cryptography>=50.0.0; python_version >= '3.10'
 distro>=1.9.0
 gitpython>=3.1.62
 idna>=3.18
-importlib-metadata>=3.3.0,<9.0.0; python_version < '3.10'
-importlib-metadata>=8.7.0,<10.0.0; python_version >= '3.10' and python_version < '3.11'
-importlib-metadata>=8.7.0; python_version >= '3.11'
 Jinja2>=3.1.6
 jmespath>=1.1.0
 looseversion
 MarkupSafe>=3.0.3
 msgpack>=1.1.2,<1.2.1 ; python_version < '3.10'
 msgpack>=1.2.3 ; python_version >= '3.10'
-xxhash>=3.7.0,<3.8.0; python_version < '3.10'
-xxhash>=3.7.0; python_version >= '3.10'
 packaging>=26.3
 passlib
 psutil<6.0.0; python_version <= '3.9'
@@ -41,13 +35,9 @@ requests>=2.32.5; python_version < '3.10'
 requests>=2.33.1 ; python_version >= '3.10' and python_version < '3.11'
 requests>=2.34.2 ; python_version >= '3.11'
 setproctitle>=1.3.7
-timelib>=0.3.0; python_version < '3.11'
-timelib>=0.3.0; python_version >= '3.11'
 tornado>=6.5.10
 truststore>=0.10.0; python_version >= "3.10"
 urllib3>=1.26.20,<2.0.0; python_version < '3.10'
 urllib3>=2.8.0; python_version >= '3.10'
 wmi>=1.5.1; sys_platform == 'win32'
-zipp>=3.23.1,<4.1.0; python_version < '3.10'
-zipp>=3.23.1; python_version >= '3.10'
 pyzmq>=27.1.0

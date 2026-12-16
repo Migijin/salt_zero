@@ -10,14 +10,12 @@ import salt.runner
 import salt.state
 import salt.utils.args
 import salt.utils.doc
-import salt.utils.schema
 
 log = logging.getLogger(__name__)
 
 # Define the module's virtual name
 __virtualname__ = "sys"
 
-__proxyenabled__ = ["*"]
 
 
 def __virtual__():
@@ -821,64 +819,3 @@ def list_renderers(*args):
         for rend in fnmatch.filter(renderers_, module):
             renderers.add(rend)
     return sorted(renderers)
-
-
-def _argspec_to_schema(mod, spec):
-    args = spec["args"]
-    defaults = spec["defaults"] or []
-
-    args_req = args[: len(args) - len(defaults)]
-    args_defaults = list(zip(args[-len(defaults) :], defaults))
-
-    types = {
-        "title": mod,
-        "description": mod,
-    }
-
-    for i in args_req:
-        types[i] = salt.utils.schema.OneOfItem(
-            items=(
-                salt.utils.schema.BooleanItem(title=i, description=i, required=True),
-                salt.utils.schema.IntegerItem(title=i, description=i, required=True),
-                salt.utils.schema.NumberItem(title=i, description=i, required=True),
-                salt.utils.schema.StringItem(title=i, description=i, required=True),
-                # S.ArrayItem(title=i, description=i, required=True),
-                # S.DictItem(title=i, description=i, required=True),
-            )
-        )
-
-    for i, j in args_defaults:
-        types[i] = salt.utils.schema.OneOfItem(
-            items=(
-                salt.utils.schema.BooleanItem(title=i, description=i, default=j),
-                salt.utils.schema.IntegerItem(title=i, description=i, default=j),
-                salt.utils.schema.NumberItem(title=i, description=i, default=j),
-                salt.utils.schema.StringItem(title=i, description=i, default=j),
-                # S.ArrayItem(title=i, description=i, default=j),
-                # S.DictItem(title=i, description=i, default=j),
-            )
-        )
-
-    return type(mod, (salt.utils.schema.Schema,), types).serialize()
-
-
-def state_schema(module=""):
-    """
-    Return a JSON Schema for the given state function(s)
-
-    .. versionadded:: 2016.3.0
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt '*' sys.state_schema
-        salt '*' sys.state_schema pkg.installed
-    """
-    specs = state_argspec(module)
-
-    schemas = []
-    for state_mod, state_spec in specs.items():
-        schemas.append(_argspec_to_schema(state_mod, state_spec))
-
-    return schemas

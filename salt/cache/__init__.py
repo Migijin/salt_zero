@@ -6,9 +6,7 @@ Loader mechanism for caching data, with data expiration, etc.
 
 import datetime
 import logging
-import threading
 import time
-from collections import OrderedDict
 
 import salt.config
 import salt.loader
@@ -20,16 +18,7 @@ log = logging.getLogger(__name__)
 
 
 def factory(opts, **kwargs):
-    """
-    Creates and returns the cache class.
-    If memory caching is enabled by opts MemCache class will be instantiated.
-    If not Cache class will be returned.
-    """
-    if opts.get("memcache_expire_seconds", 0):
-        cls = MemCache
-    else:
-        cls = Cache
-    return cls(opts, **kwargs)
+    return Cache(opts, **kwargs)
 
 
 class Cache:
@@ -184,27 +173,9 @@ class Cache:
             pairs = list(items.items())
         else:
             pairs = list(items)
-        # Driver-native batch (e.g. ``mmap_cache.store_many``) wins
-        # one flock + batched fsync/msync across the whole batch.
-        # Drivers without a native batch fall back to the per-item
-        # loop so backwards compatibility is preserved.
-        fun = f"{self.driver}.store_many"
-        if fun in self.modules:
-            try:
-                self.modules[fun](bank, pairs, expires=expires, **self.kwargs)
-            except TypeError:
-                # Driver's store_many doesn't accept expires=; fall
-                # back to per-item store so expiry semantics stay
-                # uniform with the facade's envelope.
-                for key, data in pairs:
-                    self.store(
-                        bank, key, data, expires=expires
-                    )
-        else:
-            for key, data in pairs:
-                self.store(
-                    bank, key, data, expires=expires
-                )
+        for key, data in pairs:
+            self.store(bank, key, data, expires=expires)
+
 
     def fetch(self, bank, key):
         """
@@ -402,143 +373,3 @@ class Cache:
                 and raw["_expires"] <= now
             ):
                 self.modules[flush](bank, key, **self.kwargs)
-
-
-class MemCache(Cache):
-    """
-    Short-lived in-memory cache store keeping values on time and/or size (count)
-    basis.
-    """
-
-    # {<storage_id>: odict({<key>: [atime, data], ...}), ...}
-    data = {}
-    # Class-level lock guarding all mutations of ``data`` and any per-storage
-    # OrderedDict inside it. The MWorker async migration dispatches many
-    # AESFuncs / AuthFuncs handlers through ``loop.run_in_executor(...)``,
-    # so this class-level dict is now touched by arbitrary worker threads
-    # under concurrent load. Without a lock, ``dict changed size during
-    # iteration`` and torn read-modify-write sequences (e.g. the
-    # ``pop`` -> re-``__setitem__`` atime update in :meth:`fetch`) are
-    # observable under stress. A single class-level lock is acceptable
-    # because the mutations are cheap (dict/OrderedDict ops) and the
-    # cache is expressly a short-lived hot path where contention would
-    # never dominate against the actual cache-miss returner call.
-    _lock = threading.Lock()
-
-    def __init__(self, opts, **kwargs):
-        super().__init__(opts, **kwargs)
-        self.expire = opts.get("memcache_expire_seconds", 10)
-        self.max = opts.get("memcache_max_items", 1024)
-        self.cleanup = opts.get("memcache_full_cleanup", False)
-        self.debug = opts.get("memcache_debug", False)
-        if self.debug:
-            self.call = 0
-            self.hit = 0
-        self._storage = None
-
-    @classmethod
-    def __cleanup(cls, expire):
-        now = time.time()
-        # Caller holds :attr:`_lock`; we iterate the class-level dict and
-        # every OrderedDict inside it, so mutation from another thread
-        # mid-iteration would raise ``RuntimeError: dictionary changed
-        # size during iteration``.
-        for storage in cls.data.values():
-            for key, data in list(storage.items()):
-                if data[0] + expire < now:
-                    del storage[key]
-                else:
-                    break
-
-    def _get_storage_id(self):
-        fun = f"{self.driver}.storage_id"
-        if fun in self.modules:
-            return self.modules[fun](self.kwargs)
-        else:
-            return self.driver
-
-    @property
-    def storage(self):
-        if self._storage is None:
-            storage_id = self._get_storage_id()
-            # Guard the check-then-create against two threads observing an
-            # empty ``MemCache.data`` slot and both writing a fresh
-            # OrderedDict (the second one would silently discard the first
-            # thread's stored records).
-            with MemCache._lock:
-                if storage_id not in MemCache.data:
-                    MemCache.data[storage_id] = OrderedDict()
-                self._storage = MemCache.data[storage_id]
-        return self._storage
-
-    def fetch(self, bank, key):
-        if self.debug:
-            self.call += 1
-        now = time.time()
-        expires = None
-        storage = self.storage
-        with MemCache._lock:
-            record = storage.pop((bank, key), None)
-            # Have a cached value for the key
-            if record is not None:
-                if len(record) == 2:
-                    (created_at, data) = record
-                elif len(record) == 3:
-                    (created_at, expires, data) = record
-                else:
-                    raise SaltCacheError("Unexpected record structure")
-
-                if (created_at + (expires or self.expire)) >= now:
-                    if self.debug:
-                        self.hit += 1
-                        log.debug(
-                            "MemCache stats (call/hit/rate): %s/%s/%s",
-                            self.call,
-                            self.hit,
-                            float(self.hit) / self.call,
-                        )
-                    # update atime and return
-                    record[0] = now
-                    storage[(bank, key)] = record
-                    return data
-
-        # Have no value for the key or value is expired. The underlying
-        # returner call (``super().fetch``) may perform disk / network I/O
-        # and must NOT hold the lock (would serialise all concurrent
-        # cache-miss loads across every MemCache instance in-process).
-        data = super().fetch(bank, key)
-        with MemCache._lock:
-            if len(storage) >= self.max:
-                if self.cleanup:
-                    MemCache.__cleanup(self.expire)
-                if len(storage) >= self.max:
-                    storage.popitem(last=False)
-            storage[(bank, key)] = [now, self.expire, data]
-        return data
-
-    def store(self, bank, key, data, expires=None):
-        storage = self.storage
-        with MemCache._lock:
-            storage.pop((bank, key), None)
-        # ``super().store`` calls the driver (disk / db); keep it off the
-        # lock so concurrent stores don't serialise on returner I/O.
-        super().store(bank, key, data, expires=expires)
-        with MemCache._lock:
-            if len(storage) >= self.max:
-                if self.cleanup:
-                    MemCache.__cleanup(self.expire)
-                if len(storage) >= self.max:
-                    storage.popitem(last=False)
-            storage[(bank, key)] = [time.time(), expires, data]
-
-    def flush(self, bank, key=None):
-        storage = self.storage
-        with MemCache._lock:
-            if key is None:
-                for bank_, key_ in tuple(storage):
-                    if bank == bank_:
-                        storage.pop((bank_, key_))
-            else:
-                storage.pop((bank, key), None)
-        # ``super().flush`` hits the driver; keep it off the lock.
-        super().flush(bank, key)

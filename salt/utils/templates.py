@@ -675,132 +675,6 @@ def render_jinja_tmpl(tmplstr, context, tmplpath=None):
 
 
 # pylint: disable=3rd-party-module-not-gated
-def render_mako_tmpl(tmplstr, context, tmplpath=None):
-    """
-    Render a Mako template.
-
-    :param str tmplstr: A string containing the source to be rendered.
-
-    :param dict context: Any additional context data used by the renderer.
-
-    :param str tmplpath: Base path from which ``tmplstr`` may load additional
-        template files.
-
-    :returns str: The string rendered by the template.
-    """
-    import mako.exceptions  # pylint: disable=no-name-in-module
-    from mako.template import Template  # pylint: disable=no-name-in-module
-
-    from salt.utils.mako import SaltMakoTemplateLookup
-
-    saltenv = context["saltenv"]
-    lookup = None
-    if not saltenv:
-        if tmplpath:
-            # i.e., the template is from a file outside the state tree
-            from mako.lookup import TemplateLookup  # pylint: disable=no-name-in-module
-
-            lookup = TemplateLookup(directories=[os.path.dirname(tmplpath)])
-    else:
-        lookup = SaltMakoTemplateLookup(
-            context["opts"], saltenv, pillar_rend=context.get("_pillar_rend", False)
-        )
-    try:
-        return Template(
-            tmplstr,
-            strict_undefined=True,
-            uri=context["sls"].replace(".", "/") if "sls" in context else None,
-            lookup=lookup,
-        ).render(**context)
-    except Exception:  # pylint: disable=broad-except
-        raise SaltRenderError(mako.exceptions.text_error_template().render())
-    finally:
-        if lookup and isinstance(lookup, SaltMakoTemplateLookup):
-            lookup.destroy()
-
-
-def render_wempy_tmpl(tmplstr, context, tmplpath=None):
-    """
-    Render a Wempy template.
-
-    :param str tmplstr: A string containing the source to be rendered.
-
-    :param dict context: Any additional context data used by the renderer.
-
-    :param str tmplpath: Unused.
-
-    :returns str: The string rendered by the template.
-    """
-    from wemplate.wemplate import TemplateParser as Template
-
-    return Template(tmplstr).render(**context)
-
-
-def render_genshi_tmpl(tmplstr, context, tmplpath=None):
-    """
-    Render a Genshi template. A method should be passed in as part of the
-    context. If no method is passed in, xml is assumed. Valid methods are:
-
-    .. code-block:
-
-        - xml
-        - xhtml
-        - html
-        - text
-        - newtext
-        - oldtext
-
-    Note that the ``text`` method will call ``NewTextTemplate``. If ``oldtext``
-    is desired, it must be called explicitly
-    """
-    method = context.get("method", "xml")
-    if method == "text" or method == "newtext":
-        from genshi.template import NewTextTemplate  # pylint: disable=no-name-in-module
-
-        tmpl = NewTextTemplate(tmplstr)
-    elif method == "oldtext":
-        from genshi.template import OldTextTemplate  # pylint: disable=no-name-in-module
-
-        tmpl = OldTextTemplate(tmplstr)
-    else:
-        from genshi.template import MarkupTemplate  # pylint: disable=no-name-in-module
-
-        tmpl = MarkupTemplate(tmplstr)
-
-    return tmpl.generate(**context).render(method)
-
-
-def render_cheetah_tmpl(tmplstr, context, tmplpath=None):
-    """
-    Render a Cheetah template.
-    """
-    from Cheetah.Template import Template
-
-    # Compile the template and render it into the class
-    tclass = Template.compile(tmplstr)
-    data = tclass(namespaces=[context])
-
-    # Figure out which method to call based on the type of tmplstr
-    if isinstance(tmplstr, str):
-        # This should call .__unicode__()
-        res = str(data)
-    elif isinstance(tmplstr, bytes):
-        # This should call .__str()
-        res = str(data)
-    else:
-        raise SaltRenderError(
-            "Unknown type {!s} for Cheetah template while trying to render.".format(
-                type(tmplstr)
-            )
-        )
-
-    # Now we can decode it to the correct encoding
-    return salt.utils.data.decode(res)
-
-
-# pylint: enable=3rd-party-module-not-gated
-
-
 def py(sfn, string=False, **kwargs):  # pylint: disable=C0103
     """
     Render a template from a python source file
@@ -849,16 +723,8 @@ def py(sfn, string=False, **kwargs):  # pylint: disable=C0103
 
 
 JINJA = wrap_tmpl_func(render_jinja_tmpl)
-MAKO = wrap_tmpl_func(render_mako_tmpl)
-WEMPY = wrap_tmpl_func(render_wempy_tmpl)
-GENSHI = wrap_tmpl_func(render_genshi_tmpl)
-CHEETAH = wrap_tmpl_func(render_cheetah_tmpl)
 
 TEMPLATE_REGISTRY = {
     "jinja": JINJA,
-    "mako": MAKO,
     "py": py,
-    "wempy": WEMPY,
-    "genshi": GENSHI,
-    "cheetah": CHEETAH,
 }

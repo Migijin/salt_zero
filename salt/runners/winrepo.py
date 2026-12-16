@@ -16,15 +16,9 @@ import salt.utils.files
 import salt.utils.gitfs
 import salt.utils.msgpack
 import salt.utils.path
-from salt.exceptions import CommandExecutionError, SaltRenderError
+from salt.exceptions import SaltRenderError
 
 log = logging.getLogger(__name__)
-
-
-def _legacy_git():
-    return not any(
-        (salt.utils.gitfs.GITPYTHON_VERSION, salt.utils.gitfs.PYGIT2_VERSION)
-    )
 
 
 def genrepo(opts=None, fire_event=True):
@@ -150,90 +144,22 @@ def update_git_repos(opts=None, clean=False, masterless=False):
 
     ret = {}
     for remotes, base_dir in winrepo_cfg:
-        if _legacy_git():
-            # Use legacy code
-            winrepo_result = {}
-            for remote_info in remotes:
-                if "/" in remote_info:
-                    targetname = remote_info.split("/")[-1]
-                else:
-                    targetname = remote_info
-                rev = "HEAD"
-                # If a revision is specified, use it.
-                try:
-                    rev, remote_url = remote_info.strip().split()
-                except ValueError:
-                    remote_url = remote_info
-                targetname = targetname.replace(".git", "")
-                # GitFS using pygit2 and gitpython place the repo in a
-                # subdirectory named `_`. We need to stay consistent when using
-                # the legacy method as well
-                gittarget = os.path.join(base_dir, targetname, "_")
-                if masterless:
-                    result = __salt__["state.single"](
-                        "git.latest",
-                        name=remote_url,
-                        rev=rev,
-                        branch="winrepo",
-                        target=gittarget,
-                        force_checkout=True,
-                        force_reset=True,
-                    )
-                    if isinstance(result, list):
-                        # Errors were detected
-                        raise CommandExecutionError(
-                            "Failed up update winrepo remotes: {}".format(
-                                "\n".join(result)
-                            )
-                        )
-                    if "name" not in result:
-                        # Highstate output dict, the results are actually nested
-                        # one level down.
-                        key = next(iter(result))
-                        result = result[key]
-                else:
-                    mminion = salt.minion.MasterMinion(opts)
-                    result = mminion.functions["state.single"](
-                        "git.latest",
-                        name=remote_url,
-                        rev=rev,
-                        branch="winrepo",
-                        target=gittarget,
-                        force_checkout=True,
-                        force_reset=True,
-                    )
-                    if isinstance(result, list):
-                        # Errors were detected
-                        raise CommandExecutionError(
-                            "Failed to update winrepo remotes: {}".format(
-                                "\n".join(result)
-                            )
-                        )
-                    if "name" not in result:
-                        # Highstate output dict, the results are actually nested
-                        # one level down.
-                        key = next(iter(result))
-                        result = result[key]
-                winrepo_result[result["name"]] = result["result"]
-            ret.update(winrepo_result)
-        else:
-            # New winrepo code utilizing salt.utils.gitfs
-            try:
-                winrepo = salt.utils.gitfs.WinRepo(
-                    opts,
-                    remotes,
-                    cache_root=base_dir,
-                )
-                winrepo.fetch_remotes()
-                # Since we're not running update(), we need to manually call
-                # clear_old_remotes() to remove directories from remotes that
-                # have been removed from configuration.
-                if clean:
-                    winrepo.clear_old_remotes()
-                winrepo.checkout()
-            except Exception as exc:  # pylint: disable=broad-except
-                msg = f"Failed to update winrepo_remotes: {exc}"
-                log.error(msg, exc_info_on_loglevel=logging.DEBUG)
-                return msg
-            ret.update(winrepo.winrepo_dirs)
+        try:
+            winrepo = salt.utils.gitfs.WinRepo(
+                opts,
+                remotes,
+                cache_root=base_dir,
+            )
+            winrepo.fetch_remotes()
+            # Since we're not running update(), we need to manually call
+            # clear_old_remotes() to remove directories from remotes that
+            # have been removed from configuration.
+            if clean:
+                winrepo.clear_old_remotes()
+            winrepo.checkout()
+        except Exception as exc:  # pylint: disable=broad-except
+            msg = f"Failed to update winrepo_remotes: {exc}"
+            log.error(msg, exc_info_on_loglevel=logging.DEBUG)
+            return msg
+        ret.update(winrepo.winrepo_dirs)
     return ret

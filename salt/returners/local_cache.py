@@ -45,9 +45,6 @@ LOAD_P = ".load.p"
 # the list of minions that the job is targeted to (best effort match on the
 # master side)
 MINIONS_P = ".minions.p"
-# format string for minion lists forwarded from syndic masters (the placeholder
-# will be replaced with the syndic master's id)
-SYNDIC_MINIONS_P = ".minions.{0}.p"
 # return is the "return" from the minion data
 RETURN_P = "return.p"
 # out is the "out" from the minion data
@@ -352,7 +349,7 @@ def save_load(jid, clear_load, minions=None, recurse_count=0):
         save_minions(jid, minions)
 
 
-def save_minions(jid, minions, syndic_id=None):
+def save_minions(jid, minions):
     """
     Save/update the serialized list of minions for a given job
     """
@@ -362,9 +359,8 @@ def save_minions(jid, minions, syndic_id=None):
     minions = list(minions)
 
     log.debug(
-        "Adding minions for job %s%s: %s",
+        "Adding minions for job %s: %s",
         jid,
-        f" from syndic master '{syndic_id}'" if syndic_id else "",
         minions,
     )
 
@@ -382,10 +378,7 @@ def save_minions(jid, minions, syndic_id=None):
             raise
 
     try:
-        if syndic_id is not None:
-            name = SYNDIC_MINIONS_P.format(syndic_id)
-        else:
-            name = MINIONS_P
+        name = MINIONS_P
         minions_path = salt.utils.verify.clean_join(jid_dir, name)
         target_name = pathlib.Path(minions_path).resolve().name
         if name != target_name:
@@ -459,7 +452,6 @@ def get_load(jid):
     if ret is None:
         ret = {}
     minions_cache = [os.path.join(jid_dir, MINIONS_P)]
-    minions_cache.extend(glob.glob(os.path.join(jid_dir, SYNDIC_MINIONS_P.format("*"))))
     all_minions = set()
     for minions_path in minions_cache:
         log.debug("Reading minion list from %s", minions_path)

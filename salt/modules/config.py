@@ -14,7 +14,6 @@ import salt.utils.data
 import salt.utils.dictupdate
 import salt.utils.files
 import salt.utils.platform
-import salt.utils.sdb as sdb
 from salt.loader.context import LoaderContext
 
 if salt.utils.platform.is_windows():
@@ -26,7 +25,6 @@ else:
 
 log = logging.getLogger(__name__)
 
-__proxyenabled__ = ["*"]
 __salt_loader__ = LoaderContext()
 __opts__ = __salt_loader__.named_context("__opts__")
 
@@ -439,34 +437,34 @@ def get(
                 __opts__, key, "_|-", delimiter=delimiter
             )
             if ret != "_|-":
-                return sdb.sdb_get(ret, __opts__)
+                return ret
 
         if not omit_grains:
             ret = salt.utils.data.traverse_dict_and_list(
                 __grains__, key, "_|-", delimiter
             )
             if ret != "_|-":
-                return sdb.sdb_get(ret, __opts__)
+                return ret
 
         if not omit_pillar:
             ret = salt.utils.data.traverse_dict_and_list(
                 __pillar__, key, "_|-", delimiter=delimiter
             )
             if ret != "_|-":
-                return sdb.sdb_get(ret, __opts__)
+                return ret
 
         if not omit_master:
             ret = salt.utils.data.traverse_dict_and_list(
                 __pillar__.get("master", {}), key, "_|-", delimiter=delimiter
             )
             if ret != "_|-":
-                return sdb.sdb_get(ret, __opts__)
+                return ret
 
         ret = salt.utils.data.traverse_dict_and_list(
             DEFAULTS, key, "_|-", delimiter=delimiter
         )
         if ret != "_|-":
-            return sdb.sdb_get(ret, __opts__)
+            return ret
     else:
         if merge not in ("recurse", "overwrite"):
             log.warning(
@@ -495,7 +493,7 @@ def get(
             data, key, "_|-", delimiter=delimiter
         )
         if ret != "_|-":
-            return sdb.sdb_get(ret, __opts__)
+            return ret
 
     return default
 

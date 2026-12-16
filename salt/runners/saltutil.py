@@ -76,27 +76,12 @@ def sync_all(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
     )
-    ret["engines"] = sync_engines(
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )
-    ret["queues"] = sync_queues(
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )
     ret["pillar"] = sync_pillar(
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
     )
     ret["utils"] = sync_utils(
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )
-    ret["sdb"] = sync_sdb(
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
@@ -112,11 +97,6 @@ def sync_all(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
         extmod_blacklist=extmod_blacklist,
     )
     ret["tops"] = sync_tops(
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )
-    ret["tokens"] = sync_eauth_tokens(
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
@@ -371,64 +351,6 @@ def sync_wheel(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
     )[0]
 
 
-def sync_engines(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
-    """
-    Sync engines from ``salt://_engines`` to the master
-
-    saltenv : base
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt-run saltutil.sync_engines
-    """
-    return salt.utils.extmods.sync(
-        __opts__,
-        "engines",
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )[0]
-
-
-def sync_queues(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
-    """
-    Sync queue modules from ``salt://_queues`` to the master
-
-    saltenv : base
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt-run saltutil.sync_queues
-    """
-    return salt.utils.extmods.sync(
-        __opts__,
-        "queues",
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )[0]
-
-
 def sync_pillar(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
     """
     Sync pillar modules from ``salt://_pillar`` to the master
@@ -483,37 +405,6 @@ def sync_utils(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
     return salt.utils.extmods.sync(
         __opts__,
         "utils",
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )[0]
-
-
-def sync_sdb(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
-    """
-    .. versionadded:: 2017.7.0
-
-    Sync sdb modules from ``salt://_sdb`` to the master
-
-    saltenv : base
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt-run saltutil.sync_sdb
-    """
-    return salt.utils.extmods.sync(
-        __opts__,
-        "sdb",
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
@@ -632,37 +523,6 @@ def sync_roster(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
     return salt.utils.extmods.sync(
         __opts__,
         "roster",
-        saltenv=saltenv,
-        extmod_whitelist=extmod_whitelist,
-        extmod_blacklist=extmod_blacklist,
-    )[0]
-
-
-def sync_eauth_tokens(saltenv="base", extmod_whitelist=None, extmod_blacklist=None):
-    """
-    .. versionadded:: 2018.3.0
-
-    Sync eauth token modules from ``salt://_tokens`` to the master
-
-    saltenv : base
-        The fileserver environment from which to sync. To sync from more than
-        one environment, pass a comma-separated list.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Example:
-
-    .. code-block:: bash
-
-        salt-run saltutil.sync_eauth_tokens
-    """
-    return salt.utils.extmods.sync(
-        __opts__,
-        "tokens",
         saltenv=saltenv,
         extmod_whitelist=extmod_whitelist,
         extmod_blacklist=extmod_blacklist,
