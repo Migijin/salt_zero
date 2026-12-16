@@ -1,3 +1,5 @@
+> For current measurements and results, see [Phase 1B](#phase-1b--pr-5).
+
 # Phase 1 reduction
 
 Experimental branch `feat/initial-reduction`. Reference
@@ -203,3 +205,173 @@ git diff --check c9d3750e5a
 Rollback is local. Return to the reference revision in a separate checkout
 or revert the focused commits in reverse order. No installed services or
 configuration require rollback.
+
+## Phase 1B · PR [#5](https://github.com/Migijin/salt_zero/pull/5)
+
+Reference ed72808e1193b17d7249af3db4c5177f7b2dbf69, runtime 0ebf57ce52.
+The preceding sections are the historical Phase 1 record. The comparison
+uses the same tracked-file method and the original c9d3750e5a reference.
+A negative reduction means growth.
+
+| Measure | Original | Phase 1 | Phase 1B | Reduction since Phase 1 | Overall reduction |
+|---|---:|---:|---:|---:|---:|
+| Tracked files | 6349 | 760 | 707 | 7.0% | 88.9% |
+| Python LOC | 1170059 | 288620 | 257647 | 10.7% | 78.0% |
+| Salt files | 1047 | 458 | 406 | 11.4% | 61.2% |
+| Salt Python LOC | 553745 | 279657 | 248627 | 11.1% | 55.1% |
+| Execution modules | 265 | 88 | 87 | 1.1% | 67.2% |
+| States | 127 | 35 | 35 | 0.0% | 72.4% |
+| Grains | 12 | 9 | 9 | 0.0% | 25.0% |
+| Utilities | 192 | 131 | 117 | 10.7% | 39.1% |
+| Other plugins | 193 | 73 | 59 | 19.2% | 69.4% |
+| Test files | 2452 | 2 | 2 | 0.0% | 99.9% |
+| Test tree lines | 612138 | 227 | 284 | -25.1% | 100.0% |
+| Runtime requirements | 59 | 36 | 31 | 13.9% | 47.5% |
+| Workflows | 31 | 1 | 1 | 0.0% | 96.8% |
+| Execution LOC | 210251 | 90249 | 86786 | 3.8% | 58.7% |
+| State LOC | 66868 | 36800 | 34924 | 5.1% | 47.8% |
+| Grain LOC | 4443 | 3587 | 3518 | 1.9% | 20.8% |
+| Utility LOC | 100068 | 67512 | 53902 | 20.2% | 46.1% |
+| Other plugin LOC | 49110 | 18766 | 14839 | 20.9% | 69.8% |
+| Engine LOC | 30837 | 27453 | 24132 | 12.1% | 21.7% |
+| Configuration LOC | 7382 | 5425 | 3414 | 37.1% | 53.8% |
+| Loader LOC | 3946 | 3773 | 3566 | 5.5% | 9.6% |
+| Transport LOC | 7035 | 6259 | 5964 | 4.7% | 15.2% |
+| Channel LOC | 7527 | 2727 | 2496 | 8.5% | 66.8% |
+| Client LOC | 15867 | 3597 | 3383 | 5.9% | 78.7% |
+| Cluster package LOC | 15769 | 180 | 0 | 100.0% | 100.0% |
+
+Git reports 52 deletions, 63 modifications and three renames under salt/.
+31,889 removed lines minus 859 additions yields **31,030 fewer runtime
+Python lines**. The two package utility files moved unchanged into compat
+(971 lines). Startup, ready and liveness sentinels moved to utils and
+lost 13 lines net. Compatibility holds 120,667 lines. The remaining 127,960
+include runtime and transitional code. The installed wheel contains 406
+Salt members totaling 8,491,431 bytes uncompressed, down 12.0% from
+9,647,445. All match the tracked files byte for byte. POP is unchanged.
+
+### Decisions and remaining footprint
+
+See the [file audit](runtime-audit.md) and [capability inventory](capabilities.md).
+The audit covers imports, from-imports, literal dunder calls and virtual
+names. A loader entry identifies dispatch potential. It does not establish
+coverage of every function or platform.
+
+* Local filesystem cache handles mine, jobs, pillar data and expiring auth
+  tokens. Keep the separate localfs_key path for ID checks, key formats and
+  permissions. Remove memory overlays, mmap, trie and sorted-key indexes,
+  Redis token dispatch, migrations between backends and the extra job
+  returner. Grain matching scans the local cache. T@ requires a registry.
+  An atomic snapshot per hashed owner and a master writer lock preserve
+  scoped updates across workers. Queries scan snapshots. Restart registration
+  from trusted minions before relying on targeting after migration. Old
+  mmap data is not imported. Concurrent owners of the same name, overlapping
+  registration windows and large fleets need further testing.
+* Remove cluster key generation, cross-master identity, syndic forwarding,
+  peer acknowledgements, alternate top merge strategies and environment
+  discovery in the highstate compiler. Keep base, includes, requisites,
+  per-minion pillar compilation and the salt:// client API. Some parameters
+  and file/URL parsing still carry environment names for legacy callers.
+* Remove alternate worker handlers, their per-loop publishers, telemetry,
+  beacons, engines, proxy routing, queue plugins, SDB, optional schemas,
+  extra template engines, the legacy YAML loader, range targeting, splay,
+  test wheel errors and unused output and serialization plugins. SDB URI
+  configuration is unsupported. Keep state queue locks for concurrency.
+  Preserve ordinary HTTP proxy settings and optional loader arguments used
+  by extensions. The default master worker behavior still includes blocking
+  calls. Replacing these is outside the reduction gate.
+* The two largest files are file state and execution (8,447 lines each).
+  Managed content, metadata, recursive copies, serialization, edits,
+  links and archive dependencies share helpers. Removed unused patch,
+  special-file, hardlink and retention operations. The minion (5,694)
+  owns authentication, lifecycle, module refresh, resources, jobs and
+  schedules. cmdmod (5,228) runs provider commands with environment, user,
+  timeout and Windows handling. state.py (4,949) compiles and orders the
+  state graph. pkg state (4,142), Git execution (3,982), master (3,948)
+  and aptpkg (3,432) retain provider reconciliation, checkout operations,
+  authorized job dispatch and Debian metadata respectively.
+* Config, parsers and version still serve seven entry points, options,
+  log setup, package identity and version comparisons. OptsDict supplies
+  mutation isolation to loaders. Its nested proxies are unrelated to proxy
+  minions. Logging supports redaction and diagnostics. Preserve event IPC,
+  network discovery, minion target and ACL checks, schedule and data helpers
+  for dispatch, mine, nested lookups and template filters. TCP also serves
+  local IPC. Removing it on the strength of a ZeroMQ publication test
+  would be unsafe. Keep HTTP for file and extension clients. Keep matchers
+  for targeting and authorization, runners for administration and orchestration,
+  wheel for key and root management, and JSON, YAML, Yamlex and MessagePack
+  for rendering, merging and wire payloads.
+* Debian network templates and Git identity wrappers support the retained
+  providers. Existing setuptools metadata packages these and the compatibility
+  paths. Removed upstream blame and release merge rules. Only the Debian
+  integration workflow remains. No upstream publishing or PR templates.
+
+### Dependency decisions
+
+* Removed timelib, xxhash, attrs, importlib-metadata and zipp declarations.
+  Hosted [failure 49655515657](https://github.com/Migijin/salt_zero/actions/runs/49655515657)
+  involved a compiler-dependent timelib build. Existing dateutil covers
+  calendar input, with numeric timestamp fallback. Relative natural-language
+  dates are not certified. The standard library already handles entry points.
+* Core imports include Jinja2, MarkupSafe, PyYAML, msgpack, pyzmq, tornado,
+  cryptography, python-dateutil, croniter, psutil, distro, setproctitle,
+  packaging, looseversion and jmespath. HTTP and trust consumers use
+  requests, certifi and truststore. Keep security floors for urllib3,
+  charset-normalizer, idna, cffi and pycparser on applicable dependency paths.
+* Provider requirements include GitPython for WinRepo, python-gnupg for GPG,
+  passlib and pycryptodomex for password helpers, and Windows markers for
+  pythonnet, pywin32, wmi and tzdata. GitPython pulls gitdb and smmap.
+  The isolated Linux resolution installed 31 packages including Salt.
+  This differs from counting declared names across platforms. Setuptools
+  remains a build requirement. No dedicated Python test packages were added.
+
+### Validation and open gates
+
+Hosted [baseline](https://github.com/Migijin/salt_zero/actions/runs/49656887212),
+[scheduling and mine](https://github.com/Migijin/salt_zero/actions/runs/49682111512),
+[worker reduction](https://github.com/Migijin/salt_zero/actions/runs/49683318154),
+[top includes](https://github.com/Migijin/salt_zero/actions/runs/49683878316)
+and [local token lifecycle](https://github.com/Migijin/salt_zero/actions/runs/49684150906)
+passed. The last run tested 0ebf57ce52. CI built the Debian 13.8 image,
+installed the project, ran pip check and invoked the unprivileged suite
+without external networking.
+
+Local commands below use the disposable directory D and the namespace
+wrapper described above. The build input copy in src/ contained pyproject.toml,
+README.rst, LICENSE, NOTICE, AUTHORS, requirements/ and the current salt/.
+The installed run used no source-tree Salt on PYTHONPATH.
+
+```sh
+bash "$D/check"
+uv build --python "$D/env/bin/python" --out-dir "$D/dist" "$D/src"
+uv pip install --python "$D/env/bin/python" --target "$D/pkgfinal" "$D"/dist/*.whl
+rsync -a --delete "$D/pkgfinal/" "$D/root/python/lib/python3.13/site-packages/"
+cp tests/integration.py "$D/root/work/"
+sudo -n unshare --net --mount --pid --fork --kill-child --mount-proc /bin/bash "$D/isolated"
+"$D/lint/bin/ruff" check --no-cache --select F821 salt
+"$D/lint/bin/ruff" check --no-cache tests docs
+python3 docs/measure.py
+git diff --check ed72808e11
+```
+
+The source checkpoints and final wheel passed after fixing two regressions.
+A removed index helper block also contained the highstate target collapse
+constant, which caused a ping failure. A deleted SQLite queue setting
+was still read during daemon setup. Restored the constant and removed the
+obsolete directory setup. The final wheel run exited zero on Python 3.13.15.
+The suite retained the original authentication, highstate and isolation
+assertions and added calendar and timestamp parsing, unsupported cache
+rejection, local token expiry, included tops, scoped out-of-order registration,
+T@ resolution, a scheduled file touch and cross-minion mine retrieval.
+Synthetic token data exercises the configured auth type, not a live PAM
+login. The config fallback deprecation and shutdown resource warnings
+remain visible even on successful runs.
+
+Next, replay generated calls against synthetic low states and test actual
+Windows and WinRepo operations offline before cutting further. Check
+non-base inputs at remaining fileclient and pillar boundaries, reduce leftover
+configuration keys and loader shims, and characterize the scheduling and
+CLI option sets before pruning them. Keep path and key validation in scope
+during any cache simplification. No full-lab equivalence, production
+certification, migration, merge or deployment occurred. Roll back this
+development change as a unit to ed72808e11 with separate cache directories.

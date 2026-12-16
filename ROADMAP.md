@@ -91,6 +91,16 @@ See [the reduction report](docs/reduction-report.md) and
 
 - Z00 verified 281 ordinary POP files and the former gitlink revision. Rights and notices still need confirmation.
 - Z01 recorded the reference and static inventory in 0a02131e34. Dynamic extension coverage remains incomplete.
-- Z04 replaced the upstream matrix in fea1af3fac. The reference source and reduced wheel passed the representative Debian harness. Hosted CI and locked tooling remain unverified.
+- Z04 replaced the upstream matrix in fea1af3fac. The reference source and reduced wheel passed the representative Debian harness. Hosted CI was subsequently verified in Phase 1B. Locked tooling remains open.
 - Z15 pruned providers in 2b5548316d and separated bundled compatibility paths in 628a09b453. Independent packages and full formula replay are pending.
 - Z02 and Z19 restricted roots and topology in e5d6b232f4, c686ee7dd1 and 4349577d4a. Local base highstate passed. Checkout pinning, remaining environment logic and whole-lab parity are open.
+
+## Phase 1B evidence
+
+[PR #5](https://github.com/Migijin/salt_zero/pull/5) continues the reduction
+from ed72808e11. See the [comparison](docs/reduction-report.md#phase-1b--pr-5)
+and [file audit](docs/runtime-audit.md). The reduction gate stays open.
+
+- Z19 and Z32 removed the alternate stores, topology and syndic dispatch, duplicate worker paths, telemetry and dormant plugin families. Base highstate includes, mine and a scheduled job pass. Legacy environment arguments and loader options still need review.
+- Z31 and Z15 narrowed file, network, status and WinRepo providers and moved 971 package helper lines intact. Dynamic extension replay and Windows provider execution remain unverified.
+- Z04 and Z34 now have a [passing Debian PR run](https://github.com/Migijin/salt_zero/actions/runs/49684150906) and an isolated arm64 installed-wheel pass at 0ebf57ce52. Runtime Python fell from 279,657 to 248,627 lines. Declared requirements fell from 36 to 31. Maintainer keep-list review and broader parity evidence are outstanding.
