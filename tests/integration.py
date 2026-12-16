@@ -12,13 +12,16 @@ import salt.grains.core
 import salt.modules.aptpkg
 import salt.states.pkg
 import salt.utils.mount
+import salt.utils.pkg.deb
 import yaml
 
 import salt.client
 import salt.config
 import salt.key
 import salt.loader
+import salt.runners.winrepo
 import salt.utils.dateutils
+import salt.utils.minions
 
 
 def exercise(root: Path, children: list) -> None:
@@ -28,6 +31,7 @@ def exercise(root: Path, children: list) -> None:
     for setting in (
         {"file_roots": {"dev": [str(root)]}},
         {"cluster_id": "demo"},
+        {"order_masters": True},
         {"cache": "mmap_cache"},
         {"fileserver_backend": ["gitfs"]},
     ):
@@ -138,6 +142,10 @@ blocked:
         "fixture", {"vm": ["a"]}, False, "vm", 0
     )
     assert registry.get_resource_ids_by_type("vm") == ["a", "b"]
+    matcher = salt.utils.minions.CkMinions(options)
+    assert sorted(matcher.check_minions("T@vm", "compound")["minions"]) == ["a", "b"]
+    assert "compat" in Path(salt.utils.pkg.deb.__file__).parts
+    assert callable(salt.runners.winrepo.update_git_repos)
     assert registry.resolve_bare_resource_id("a") == [("disk", "a"), ("vm", "a")]
     registry.register_minion("fixture", {})
     assert not registry.has_srn("vm", "a")

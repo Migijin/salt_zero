@@ -2129,15 +2129,11 @@ class AESFuncs(TransportMethods):
             if saltenv not in file_roots:
                 file_roots[saltenv] = []
         mopts["file_roots"] = file_roots
-        mopts["top_file_merging_strategy"] = self.opts["top_file_merging_strategy"]
-        mopts["env_order"] = self.opts["env_order"]
-        mopts["default_top"] = self.opts["default_top"]
         if load.get("env_only"):
             return mopts
         mopts["renderer"] = self.opts["renderer"]
         mopts["failhard"] = self.opts["failhard"]
         mopts["state_top"] = self.opts["state_top"]
-        mopts["state_top_saltenv"] = self.opts["state_top_saltenv"]
         mopts["nodegroups"] = self.opts["nodegroups"]
         mopts["state_auto_order"] = self.opts["state_auto_order"]
         mopts["state_events"] = self.opts["state_events"]
@@ -2216,7 +2212,7 @@ class AESFuncs(TransportMethods):
     def __register_resources_sync(self, load):
         """
         Blocking body of :meth:`_register_resources` — extracted so the async
-        wrapper can offload the mmap registry write and ``resource_grains``
+        wrapper can offload the local registry write and ``resource_grains``
         cache mutations to a thread executor. Returns ``True`` on success or
         ``{}`` when the payload is malformed, and a boolean flag indicating
         whether the caller should fire the cache-refresh event on the master
@@ -2226,7 +2222,7 @@ class AESFuncs(TransportMethods):
         load = self.__verify_load(load, ("id", "resources"))
         if load is False:
             return {}, False, None
-        # The mmap resource registry is independent of minion pillar/grains disk
+        # The local resource registry is independent of minion pillar/grains disk
         # cache (:conf_master:`minion_data_cache`). Registration must always run
         # when minions report inventory; otherwise bare-id / T@ targeting breaks
         # silently while still returning success to the minion.
@@ -2556,21 +2552,6 @@ class AESFuncs(TransportMethods):
                 "Received minion error from [%s]: %s", id_, load["data"]["message"]
             )
 
-        for event in load.get("events", []):
-            event_data = event.get("data", {})
-            if "minions" in event_data:
-                jid = event_data.get("jid")
-                if not jid:
-                    continue
-                minions = event_data["minions"]
-                try:
-                    salt.utils.job.store_minions(
-                        self.opts, jid, minions, mminion=self.mminion, syndic_id=id_
-                    )
-                except (KeyError, salt.exceptions.SaltCacheError) as exc:
-                    log.error(
-                        "Could not add minion(s) %s for job %s: %s", minions, jid, exc
-                    )
 
     async def _return(self, load):
         """
@@ -2921,15 +2902,11 @@ class AESFuncs(TransportMethods):
             if saltenv not in file_roots:
                 file_roots[saltenv] = []
         mopts["file_roots"] = file_roots
-        mopts["top_file_merging_strategy"] = self.opts["top_file_merging_strategy"]
-        mopts["env_order"] = self.opts["env_order"]
-        mopts["default_top"] = self.opts["default_top"]
         if load.get("env_only"):
             return mopts
         mopts["renderer"] = self.opts["renderer"]
         mopts["failhard"] = self.opts["failhard"]
         mopts["state_top"] = self.opts["state_top"]
-        mopts["state_top_saltenv"] = self.opts["state_top_saltenv"]
         mopts["nodegroups"] = self.opts["nodegroups"]
         mopts["state_auto_order"] = self.opts["state_auto_order"]
         mopts["state_events"] = self.opts["state_events"]
@@ -5073,7 +5050,6 @@ class ClearFuncs(TransportMethods):
         minions = _res.get("minions", list())
         missing = _res.get("missing", list())
 
-        auth_key = clear_load.get("key", None)
 
         # Check for external auth calls and authenticate.  ``want_stacked``
         # flags when the same load carries BOTH user-key (PKI) AND
@@ -5106,18 +5082,8 @@ class ClearFuncs(TransportMethods):
             )
 
         # Setup authorization list
-        syndic_auth_list = None
-        if "auth_list" in extra:
-            syndic_auth_list = extra.pop("auth_list", [])
-        # An auth_list was provided by the syndic and we're running as the same
-        # user as the salt master process.
-        if (
-            syndic_auth_list is not None
-            and auth_key == key[self.opts.get("user", "root")]
-        ):
-            auth_list = syndic_auth_list
-        else:
-            auth_list = auth_check.get("auth_list", [])
+        extra.pop("auth_list", None)
+        auth_list = auth_check.get("auth_list", [])
 
         err_msg = f'Authentication failure of type "{auth_type}" occurred.'
 

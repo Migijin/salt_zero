@@ -152,12 +152,9 @@ class PublishClient(salt.transport.base.PublishClient):
         if zmq_filtering:
             # TODO: constants file for "broadcast"
             self._socket.setsockopt(zmq.SUBSCRIBE, b"broadcast")
-            if role == "syndic":
-                self._socket.setsockopt(zmq.SUBSCRIBE, b"syndic")
-            else:
-                self._socket.setsockopt(
-                    zmq.SUBSCRIBE, salt.utils.stringutils.to_bytes(self.hexid)
-                )
+            self._socket.setsockopt(
+                zmq.SUBSCRIBE, salt.utils.stringutils.to_bytes(self.hexid)
+            )
         else:
             self._socket.setsockopt(zmq.SUBSCRIBE, b"")
 
@@ -341,11 +338,7 @@ class PublishClient(salt.transport.base.PublishClient):
             elif messages_len == 2:
                 message_target = salt.utils.stringutils.to_str(messages[0])
                 if (
-                    self.opts.get("__role") != "syndic"
-                    and message_target not in ("broadcast", self.hexid)
-                ) or (
-                    self.opts.get("__role") == "syndic"
-                    and message_target not in ("broadcast", "syndic")
+                    message_target not in ("broadcast", self.hexid)
                 ):
                     log.debug(
                         "Publish received for not this minion: %s", message_target
@@ -1500,10 +1493,6 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
                     await self.dpub_sock.send_multipart([htopic, payload])
                     log.trace("Filtered data has been sent")
                 # Syndic broadcast
-                if self.opts.get("order_masters"):
-                    log.trace("Sending filtered data to syndic")
-                    await self.dpub_sock.send_multipart([b"syndic", payload])
-                    log.trace("Filtered data has been sent to syndic")
             # otherwise its a broadcast
             else:
                 # TODO: constants file for "broadcast"

@@ -218,38 +218,6 @@ def nodegroup_comp(nodegroup, nodegroups, skip=None, first_call=True):
         return ret
 
 
-# ---------------------------------------------------------------------------
-# Resource-index call-path
-# ---------------------------------------------------------------------------
-#
-# The authoritative store is :class:`salt.utils.resource_registry.ResourceRegistry`
-# (mmap-backed primary on disk, in-process derived by_type / by_minion views).
-# This module only exposes thin helpers over the registry:
-#
-# * :func:`update_resource_index` — called by the master's
-#   ``_register_resources`` handler when a minion reports its resource set.
-# * :meth:`CkMinions._check_resource_minions` and
-#   :meth:`CkMinions._augment_with_resources` — hot targeting paths.
-#
-# The legacy ``schema_version`` / ``_build_resource_index`` / ``_coerce_*``
-# helpers below are preserved as pure utilities because they're still used for
-# constructing test fixtures and for one-shot migration scripts; they are not
-# on any production code path.
-#
-# Single-writer invariant: only the master's AESFuncs process mutates the
-# registry. All other master workers (and any runner) are readers.
-
-# Legacy bank name retained for any on-disk artefact still shipped as a blob
-# (e.g. the ``resources`` bank referenced by :class:`ResourceRegistry` for
-# topology lookups — distinct from the mmap primary).
-_RESOURCE_INDEX_BANK = "resource_index"
-_RESOURCE_INDEX_KEY = "index"
-
-# Persisted resource index schema: v2 uses composite SRN keys in ``by_id``
-# (``"<type>:<id>"``) so the same bare ``id`` may exist under multiple types.
-RESOURCE_INDEX_SCHEMA_VERSION = 2
-
-
 _MERGE_RESOURCE_FUNS = frozenset(
     {
         "state.apply",
@@ -259,19 +227,6 @@ _MERGE_RESOURCE_FUNS = frozenset(
         "state.single",
     }
 )
-
-
-def resource_index_srn_key(resource_type, resource_id):
-    """
-    Canonical cache / ``by_id`` key for a Salt resource (SRN without ``T@``).
-
-    :param str resource_type: Resource type (e.g. ``"ssh"``).
-    :param str resource_id: Bare resource id (e.g. ``"web-01"``).
-    :rtype: str
-    """
-    return salt.utils.resource_registry.resource_index_srn_key(
-        resource_type, resource_id
-    )
 
 
 def update_resource_index(opts, minion_id, resources):
@@ -1280,11 +1235,6 @@ class CkMinions:
         minions receive it via broadcast and filter locally with
         ``resource_match.match()``.
 
-        Backed by :class:`ResourceRegistry`: full-SRN lookups are O(1) on
-        the mmap primary; bare-type lookups are O(k) on the derived
-        ``by_type`` view. Reads during compaction are consistent because
-        the registry detects atomic swaps via inode (see
-        :data:`STALENESS_CHECK_INTERVAL`).
         """
         parsed = salt.utils.resource_registry.parse_srn(expr)
         resource_type = parsed["type"]

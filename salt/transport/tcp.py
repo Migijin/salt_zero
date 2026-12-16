@@ -1965,7 +1965,7 @@ class PublishServer(salt.transport.base.DaemonizedPublishServer):
 
     def topic_support(self):
         # Required from DaemonizedPublishServer
-        return not self.opts.get("order_masters", False)
+        return True
 
     def __setstate__(self, state):
         self.__init__(**state)

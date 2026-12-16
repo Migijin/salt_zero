@@ -710,16 +710,10 @@ class AsyncPubChannel:
             if self._reconnected:
                 # On reconnects, fire a master event to notify that the minion is
                 # available.
-                if self.opts.get("__role") == "syndic":
-                    data = "Syndic {} started at {}".format(
-                        self.opts["id"], time.asctime()
-                    )
-                    tag = salt.utils.event.tagify([self.opts["id"], "start"], "syndic")
-                else:
-                    data = "Minion {} started at {}".format(
-                        self.opts["id"], time.asctime()
-                    )
-                    tag = salt.utils.event.tagify([self.opts["id"], "start"], "minion")
+                data = "Minion {} started at {}".format(
+                    self.opts["id"], time.asctime()
+                )
+                tag = salt.utils.event.tagify([self.opts["id"], "start"], "minion")
                 load = {
                     "id": self.opts["id"],
                     "cmd": "_minion_event",

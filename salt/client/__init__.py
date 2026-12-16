@@ -510,14 +510,6 @@ class LocalClient:
             print("Failed to connect to the Master, is the Salt Master running?")
             return {}
 
-        # If we order masters (via a syndic), don't short circuit if no minions
-        # are found.  Same for topology-forward-only publishes: when
-        # ``topology_enabled`` is set and the target names a non-local
-        # cluster via ``C@``, the originating master cannot know the
-        # peer-cluster minion ids at pub-time -- those return
-        # asynchronously via the topology forwarder.  Short-circuiting
-        # here on empty-local-match would hide every cross-cluster return
-        # the user is actually waiting on.
         if not pub_data["minions"]:
             print(
                 "No minions matched the target. "
@@ -1462,7 +1454,6 @@ class LocalClient:
                         "salt/job/{}".format(jinfo["jid"])
                     )
                 timeout_at = time.time() + gather_job_timeout
-                # if you are a syndic, wait a little longer
 
             # check for minions that are running the job still
             for raw in jinfo_iter:
@@ -1495,9 +1486,6 @@ class LocalClient:
                 # TODO: move to a library??
                 if "minions" in raw.get("data", {}):
                     minions.update(raw["data"]["minions"])
-                    continue
-                if "syndic" in raw.get("data", {}):
-                    minions.update(raw["syndic"])
                     continue
                 if "return" not in raw.get("data", {}):
                     continue
@@ -1902,26 +1890,22 @@ class LocalClient:
                             }
                         }
                     else:
-                        # don't report syndics as unresponsive minions
-                        if not os.path.exists(
-                            os.path.join(self.opts["syndic_dir"], id_)
-                        ):
-                            yield {
-                                id_: {
-                                    "out": "no_return",
-                                    "ret": (
-                                        "Minion did not return. [No response]\nThe"
-                                        " minions may not have all finished running and"
-                                        " any remaining minions will return upon"
-                                        " completion. To look up the return data for"
-                                        " this job later, run the following"
-                                        " command:\n\nsalt-run jobs.lookup_jid {}".format(
-                                            jid
-                                        )
-                                    ),
-                                    "retcode": salt.defaults.exitcodes.EX_GENERIC,
-                                }
+                        yield {
+                            id_: {
+                                "out": "no_return",
+                                "ret": (
+                                    "Minion did not return. [No response]\nThe"
+                                    " minions may not have all finished running and"
+                                    " any remaining minions will return upon"
+                                    " completion. To look up the return data for"
+                                    " this job later, run the following"
+                                    " command:\n\nsalt-run jobs.lookup_jid {}".format(
+                                        jid
+                                    )
+                                ),
+                                "retcode": salt.defaults.exitcodes.EX_GENERIC,
                             }
+                        }
                 elif "error" in min_ret:
                     raise AuthorizationError("Authorization error occurred")
                 else:

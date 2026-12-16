@@ -195,24 +195,24 @@ def _store_job(opts, load, event, mminion, endtime=None, cluster_path=None):
         mminion.returners[updateetfstr](load["jid"], endtime)
 
 
-def store_minions(opts, jid, minions, mminion=None, syndic_id=None):
+def store_minions(opts, jid, minions, mminion=None):
     """
     Store additional minions matched on lower-level masters using the configured
     master_job_cache
     """
     if mminion is None:
         with salt.minion.MasterMinion(opts, states=False, rend=False) as mminion:
-            return _store_minions(opts, jid, minions, mminion, syndic_id)
+            return _store_minions(opts, jid, minions, mminion)
     else:
-        return _store_minions(opts, jid, minions, mminion, syndic_id)
+        return _store_minions(opts, jid, minions, mminion)
 
 
-def _store_minions(opts, jid, minions, mminion, syndic_id=None):
+def _store_minions(opts, jid, minions, mminion):
     job_cache = opts["master_job_cache"]
     minions_fstr = f"{job_cache}.save_minions"
 
     try:
-        mminion.returners[minions_fstr](jid, minions, syndic_id=syndic_id)
+        mminion.returners[minions_fstr](jid, minions)
     except KeyError:
         raise KeyError(f"Returner '{job_cache}' does not support function save_minions")
 

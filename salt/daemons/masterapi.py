@@ -542,15 +542,11 @@ class RemoteFuncs:
             if saltenv not in file_roots:
                 file_roots[saltenv] = []
         mopts["file_roots"] = file_roots
-        mopts["top_file_merging_strategy"] = self.opts["top_file_merging_strategy"]
-        mopts["env_order"] = self.opts["env_order"]
-        mopts["default_top"] = self.opts["default_top"]
         if load.get("env_only"):
             return mopts
         mopts["renderer"] = self.opts["renderer"]
         mopts["failhard"] = self.opts["failhard"]
         mopts["state_top"] = self.opts["state_top"]
-        mopts["state_top_saltenv"] = self.opts["state_top_saltenv"]
         mopts["nodegroups"] = self.opts["nodegroups"]
         mopts["state_auto_order"] = self.opts["state_auto_order"]
         mopts["state_events"] = self.opts["state_events"]
@@ -896,25 +892,6 @@ class RemoteFuncs:
         fstr = "{}.returner".format(self.opts["master_job_cache"])
         self.mminion.returners[fstr](load)
 
-    def _syndic_return(self, load):
-        """
-        Receive a syndic minion return and format it to look like returns from
-        individual minions.
-        """
-        # Verify the load
-        if any(key not in load for key in ("return", "jid", "id")):
-            return None
-        # if we have a load, save it
-        if "load" in load:
-            fstr = "{}.save_load".format(self.opts["master_job_cache"])
-            self.mminion.returners[fstr](load["jid"], load["load"])
-
-        # Format individual return loads
-        for key, item in load["return"].items():
-            ret = {"jid": load["jid"], "id": key, "return": item}
-            if "out" in load:
-                ret["out"] = load["out"]
-            self._return(ret)
 
     def minion_runner(self, load):
         """

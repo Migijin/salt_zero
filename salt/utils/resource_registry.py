@@ -31,20 +31,6 @@ def parse_srn(expression):
     return {"type": rtype or None, "id": rid or None}
 
 
-def resource_index_srn_key(resource_type, resource_id):
-    """
-    Canonical composite key (``"<type>:<id>"``) for the primary ``by_id`` index.
-
-    Composite keys are required because bare resource IDs are not unique
-    across types (see commit ``b95bafd7627``).
-
-    :param str resource_type: Resource type (e.g. ``"ssh"``).
-    :param str resource_id: Bare resource ID (e.g. ``"web-01"``).
-    :rtype: str
-    """
-    return f"{resource_type}:{resource_id}"
-
-
 def get_registry(opts):
     return ResourceRegistry(opts)
 

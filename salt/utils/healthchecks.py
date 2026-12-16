@@ -134,6 +134,7 @@ def mark_startup_complete(opts):
     handy for ``kubectl describe`` and post-mortems.
     """
     _write_sentinel(opts, STARTUP_SENTINEL, body=str(int(time.time())))
+    _write_sentinel(opts, READY_SENTINEL)
     log.info("healthchecks: startup sentinel written at %s", health_dir(opts))
 
 

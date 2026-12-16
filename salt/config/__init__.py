@@ -178,7 +178,6 @@ VALID_OPTS = immutabletypes.freeze(
         "master_mworker_max_inflight": int,
         # The key fingerprint of the higher-level master for the syndic to verify it is talking to the
         # intended master
-        "syndic_finger": str,
         # The caching mechanism to use for the PKI key store. Can substantially decrease master publish
         # times. Available types:
         # 'maint': Runs on a schedule as a part of the maintenance process.
@@ -244,7 +243,6 @@ VALID_OPTS = immutabletypes.freeze(
         "pillarenv_from_saltenv": bool,
         # Allows a user to provide an alternate name for top.sls
         "state_top": str,
-        "state_top_saltenv": (type(None), str),
         # States to run when a minion starts up
         "startup_states": str,
         # List of startup states
@@ -477,7 +475,6 @@ VALID_OPTS = immutabletypes.freeze(
         # Configures amount of return retries
         "return_retry_tries": int,
         # Configures amount of retries for Syndic to Master of Masters
-        "syndic_retries": int,
         # Specify one or more returners in which all events will be sent to. Requires that the returners
         # in question have an event_return(event) function!
         "event_return": (list, str),
@@ -577,31 +574,23 @@ VALID_OPTS = immutabletypes.freeze(
         # Add the proxymodule LazyLoader object to opts.  This breaks many things
         # but this was the default pre 2015.8.2.  This should default to
         # False in 2016.3.0
-        "add_proxymodule_to_opts": bool,
         # Merge pillar data into configuration opts.
         # As multiple proxies can run on the same server, we may need different
         # configuration options for each, while there's one single configuration file.
         # The solution is merging the pillar data of each proxy minion into the opts.
-        "proxy_merge_pillar_in_opts": bool,
         # Deep merge of pillar data into configuration opts.
         # Evaluated only when `proxy_merge_pillar_in_opts` is True.
-        "proxy_deep_merge_pillar_in_opts": bool,
         # The strategy used when merging pillar into opts.
         # Considered only when `proxy_merge_pillar_in_opts` is True.
-        "proxy_merge_pillar_in_opts_strategy": str,
         # Allow enabling mine details using pillar data.
-        "proxy_mines_pillar": bool,
         # In some particular cases, always alive proxies are not beneficial.
         # This option can be used in those less dynamic environments:
         # the user can request the connection
         # always alive, or init-shutdown per command.
-        "proxy_always_alive": bool,
         # Poll the connection state with the proxy minion
         # If enabled, this option requires the function `alive`
         # to be implemented in the proxy module
-        "proxy_keep_alive": bool,
         # Frequency of the proxy_keep_alive, in minutes
-        "proxy_keep_alive_interval": int,
         # Update intervals
         "roots_update_interval": int,
         "hgfs_update_interval": int,
@@ -659,22 +648,16 @@ VALID_OPTS = immutabletypes.freeze(
         "pillar_includes_override_sls": bool,
         # How to merge multiple top files from multiple salt environments
         # (saltenvs); can be 'merge' or 'same'
-        "top_file_merging_strategy": str,
         # The ordering for salt environment merging, when top_file_merging_strategy
         # is set to 'same'
-        "env_order": list,
         # The salt environment which provides the default top file when
         # top_file_merging_strategy is set to 'same'; defaults to 'base'
-        "default_top": str,
         "ping_on_rotate": bool,
         "peer": dict,
         "preserve_minion_cache": bool,
-        "syndic_master": (str, list),
         # The behaviour of the multimaster syndic when connection to a master of masters failed. Can
         # specify 'random' (default) or 'ordered'. If set to 'random' masters will be iterated in random
         # order if 'ordered' the configured order will be used.
-        "syndic_failover": str,
-        "syndic_forward_all_events": bool,
         "runner_dirs": list,
         "client_acl_verify": bool,
         "publisher_acl": dict,
@@ -722,7 +705,6 @@ VALID_OPTS = immutabletypes.freeze(
         "master_tops_first": bool,
         # A flag that should be set on a top-level master when it is ordering around subordinate masters
         # via the use of a salt syndic
-        "order_masters": bool,
         # Whether or not to cache jobs so that they can be examined later on
         "job_cache": bool,
         # Define a returner to be used as an external job caching storage backend
@@ -821,7 +803,6 @@ VALID_OPTS = immutabletypes.freeze(
         "enable_lspci": bool,
         # The number of seconds for the salt client to wait for additional syndics to
         # check in with their lists of expected minions before giving up
-        "syndic_wait": int,
         # Override Jinja environment option defaults for all templates except sls templates
         "jinja_env": dict,
         # Set Jinja environment options for sls templates
@@ -871,9 +852,7 @@ VALID_OPTS = immutabletypes.freeze(
         # reauth after a restart.
         "random_reauth_delay": int,
         # The number of seconds for a syndic to poll for new messages that need to be forwarded
-        "syndic_event_forward_timeout": float,
         # The length that the syndic event queue must hit before events are popped off and forwarded
-        "syndic_jid_forward_cache_hwm": int,
         # Salt SSH configuration
         "ssh_passwd": str,
         "ssh_port": str,
@@ -930,7 +909,6 @@ VALID_OPTS = immutabletypes.freeze(
         # function in a custom way and returns the data elsewhere
         #
         # Default to False for 2016.3 and 2016.11. Switch to True for 2017.7.0
-        "proxy_merge_grains_in_module": bool,
         # Command to use to restart salt-minion
         "minion_restart_command": list,
         # Whether or not a minion should send the results of a command back to the master
@@ -1120,7 +1098,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "sign_pub_messages": False,
         "always_verify_signature": False,
         "master_sign_key_name": "master_sign",
-        "syndic_finger": "",
         "user": salt.utils.user.get_user(),
         "root_dir": salt.syspaths.ROOT_DIR,
         "pki_dir": os.path.join(salt.syspaths.LIB_STATE_DIR, "pki", "minion"),
@@ -1166,7 +1143,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "gpg_cache_backend": "disk",
         "extension_modules": os.path.join(salt.syspaths.CACHE_DIR, "minion", "extmods"),
         "state_top": "top.sls",
-        "state_top_saltenv": None,
         "startup_states": "",
         "sls_list": [],
         "start_event_grains": [],
@@ -1181,9 +1157,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "file_roots": {
             "base": [salt.syspaths.BASE_FILE_ROOTS_DIR, salt.syspaths.SPM_FORMULA_PATH]
         },
-        "top_file_merging_strategy": "merge",
-        "env_order": [],
-        "default_top": "base",
         "file_recv": False,
         "file_recv_max_size": 100,
         "file_ignore_regex": [],
@@ -1290,7 +1263,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "return_retry_timer": 5,
         "return_retry_timer_max": 10,
         "return_retry_tries": 3,
-        "syndic_retries": 3,
         "random_reauth_delay": 10,
         "winrepo_source_dir": "salt://win/repo-ng/",
         "winrepo_dir": os.path.join(salt.syspaths.BASE_FILE_ROOTS_DIR, "win", "repo"),
@@ -1430,12 +1402,9 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "thorium_top": "top.sls",
         "thorium_interval": 0.5,
         "thorium_roots": {"base": [salt.syspaths.BASE_THORIUM_ROOTS_DIR]},
-        "top_file_merging_strategy": "merge",
-        "env_order": [],
         "saltenv": None,
         "lock_saltenv": False,
         "pillarenv": None,
-        "default_top": "base",
         "file_client": "local",
         "local": True,
         # Update intervals
@@ -1493,11 +1462,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "ping_on_rotate": False,
         "peer": {},
         "preserve_minion_cache": False,
-        "syndic_master": "masterofmasters",
-        "syndic_failover": "random",
-        "syndic_forward_all_events": False,
-        "syndic_log_file": os.path.join(salt.syspaths.LOGS_DIR, "syndic"),
-        "syndic_pidfile": os.path.join(salt.syspaths.PIDFILE_DIR, "salt-syndic.pid"),
         "outputter_dirs": [],
         "runner_dirs": [],
         "utils_dirs": [],
@@ -1551,10 +1515,8 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "renderer_blacklist": [],
         "failhard": False,
         "state_top": "top.sls",
-        "state_top_saltenv": None,
         "master_tops": {},
         "master_tops_first": False,
-        "order_masters": False,
         "job_cache": True,
         "ext_job_cache": "",
         "master_job_cache": "local_cache",
@@ -1645,7 +1607,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "winrepo_insecure_auth": False,
         "winrepo_refspecs": _DFLT_REFSPECS,
         "winrepo_depth": 1,
-        "syndic_wait": 5,
         "jinja_env": {},
         "jinja_sls_env": {},
         "jinja_lstrip_blocks": False,
@@ -1658,8 +1619,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "keysize": 2048,
         "transport": "zeromq",
         "gather_job_timeout": 10,
-        "syndic_event_forward_timeout": 0.5,
-        "syndic_jid_forward_cache_hwm": 100,
         "regen_thin": False,
         "ssh_passwd": "",
         "ssh_priv_passwd": "",
@@ -2945,7 +2904,6 @@ def apply_master_config(overrides=None, defaults=None):
         opts["sock_dir"] = os.path.join(opts["cachedir"], ".salt-unix")
 
     opts["token_dir"] = os.path.join(opts["cachedir"], "tokens")
-    opts["syndic_dir"] = os.path.join(opts["cachedir"], "syndics")
     # Make sure ext_mods gets set if it is an untrue value
     # (here to catch older bad configs)
     opts["extension_modules"] = opts.get("extension_modules") or os.path.join(
@@ -3211,18 +3169,6 @@ def client_config(path, env_var="SALT_CLIENT_CONFIG", defaults=None, profile=Non
         }
         for key, value in _minion_auth_defaults.items():
             opts.setdefault(key, value)
-        # ``master_config`` sets ``syndic_master`` to the string
-        # ``'masterofmasters'`` by default (truthy).  Without an
-        # explicit override :func:`salt.crypt.AsyncAuth.\
-        # handle_signin_response` would route the master-finger check
-        # through its ``syndic_finger`` branch; it falls back to
-        # ``master_finger`` so behavior is equivalent, but an operator
-        # who later sets ``syndic_finger`` in ``/etc/salt/client``
-        # would silently override ``master_finger``.  Pin the role so
-        # the finger check consistently takes the ``master_finger``
-        # path.  Not using ``setdefault`` because the master-config
-        # pass we just inherited already populated the key.
-        opts["syndic_master"] = False
         config_used = client_config_path
     else:
         # Backwards-compatibility fallback: load the master config as a CLI

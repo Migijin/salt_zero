@@ -287,19 +287,12 @@ def resolve_dns(opts, fallback=True):
             master = opts.get("master", unknown_str)
             if master == "":
                 master = unknown_str
-            if opts.get("__role") == "syndic":
-                err = (
-                    "Master address: '{}' could not be resolved. Invalid or"
-                    " unresolveable address. Set 'syndic_master' value in minion"
-                    " config.".format(master)
+            err = (
+                "Master address: '{}' could not be resolved. Invalid or"
+                " unresolveable address. Set 'master' value in minion config.".format(
+                    master
                 )
-            else:
-                err = (
-                    "Master address: '{}' could not be resolved. Invalid or"
-                    " unresolveable address. Set 'master' value in minion config.".format(
-                        master
-                    )
-                )
+            )
             log.error(err)
             raise SaltSystemExit(code=42, msg=err)
     else:
@@ -3811,28 +3804,9 @@ class Minion(MinionBase):
         if ret.get("comment") == "Job queued for execution":
             log.warning("Sending 'Job Queued' return for job %s", jid)
         log.trace("Return data: %s", ret)
-        if ret_cmd == "_syndic_return":
-            load = {
-                "cmd": ret_cmd,
-                "id": self.opts["uid"],
-                "jid": jid,
-                "fun": fun,
-                "arg": ret.get("arg"),
-                "tgt": ret.get("tgt"),
-                "tgt_type": ret.get("tgt_type"),
-                "load": ret.get("__load__"),
-            }
-            if "__master_id__" in ret:
-                load["master_id"] = ret["__master_id__"]
-            load["return"] = {}
-            for key, value in ret.items():
-                if key.startswith("__"):
-                    continue
-                load["return"][key] = value
-        else:
-            load = {"cmd": ret_cmd, "id": self.opts["id"]}
-            for key, value in ret.items():
-                load[key] = value
+        load = {"cmd": ret_cmd, "id": self.opts["id"]}
+        for key, value in ret.items():
+            load[key] = value
 
         if "out" in ret:
             if isinstance(ret["out"], str):
@@ -3946,30 +3920,9 @@ class Minion(MinionBase):
                     pass
             log.info("Returning information for job: %s", jid)
             load = jids.setdefault(jid, {})
-            if ret_cmd == "_syndic_return":
-                if not load:
-                    load.update(
-                        {
-                            "id": self.opts["id"],
-                            "jid": jid,
-                            "fun": fun,
-                            "arg": ret.get("arg"),
-                            "tgt": ret.get("tgt"),
-                            "tgt_type": ret.get("tgt_type"),
-                            "load": ret.get("__load__"),
-                            "return": {},
-                        }
-                    )
-                if "__master_id__" in ret:
-                    load["master_id"] = ret["__master_id__"]
-                for key, value in ret.items():
-                    if key.startswith("__"):
-                        continue
-                    load["return"][key] = value
-            else:
-                load.update({"id": self.opts["id"]})
-                for key, value in ret.items():
-                    load[key] = value
+            load.update({"id": self.opts["id"]})
+            for key, value in ret.items():
+                load[key] = value
 
             if "out" in ret:
                 if isinstance(ret["out"], str):
@@ -4280,7 +4233,7 @@ class Minion(MinionBase):
         ``chunk_final`` fields; a master that ignores these fields
         simply applies each chunk as a standalone registration -- for
         a multi-chunk type the per-chunk writes are additive against
-        the mmap registry.  ``chunk_final=True`` is the signal for
+        the local registry.  ``chunk_final=True`` is the signal for
         stale-entry pruning for ``rtype``.
         """
         resources = {rtype: list(ids)} if rtype else {}

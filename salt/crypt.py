@@ -1190,11 +1190,6 @@ class AsyncAuth:
             self.pub_path = os.path.join(self.opts["pki_dir"], "client.pub")
             self.rsa_path = os.path.join(self.opts["pki_dir"], "client.pem")
             self.mpub = "client_master.pub"
-        elif self.opts["__role"] == "syndic":
-            # Syndic (master of masters)
-            self.pub_path = os.path.join(self.opts["pki_dir"], "minion.pub")
-            self.rsa_path = os.path.join(self.opts["pki_dir"], "minion.pem")
-            self.mpub = "syndic_master.pub"
         else:
             # Regular minion (default)
             self.pub_path = os.path.join(self.opts["pki_dir"], "minion.pub")
@@ -1757,27 +1752,14 @@ class AsyncAuth:
                 )
                 return "retry"
 
-        if self.opts.get("syndic_master", False):  # Is syndic
-            syndic_finger = self.opts.get(
-                "syndic_finger", self.opts.get("master_finger", False)
-            )
-            if syndic_finger:
-                if (
-                    salt.utils.crypt.pem_finger(
-                        path=m_pub_fn, sum_type=self.opts["hash_type"]
-                    )
-                    != syndic_finger
-                ):
-                    self._finger_fail(syndic_finger, m_pub_fn)
-        else:
-            if self.opts.get("master_finger", False):
-                if (
-                    salt.utils.crypt.pem_finger(
-                        path=m_pub_fn, sum_type=self.opts["hash_type"]
-                    )
-                    != self.opts["master_finger"]
-                ):
-                    self._finger_fail(self.opts["master_finger"], m_pub_fn)
+        if self.opts.get("master_finger", False):
+            if (
+                salt.utils.crypt.pem_finger(
+                    path=m_pub_fn, sum_type=self.opts["hash_type"]
+                )
+                != self.opts["master_finger"]
+            ):
+                self._finger_fail(self.opts["master_finger"], m_pub_fn)
 
         auth["publish_port"] = payload["publish_port"]
         # Lift ``cluster_id`` from the auth response whenever the master
@@ -2180,7 +2162,7 @@ class AsyncAuth:
         # The opt name differs when the sign-in is going through the
         # syndic branch (see :meth:`handle_signin_response`); report
         # whichever opt the operator actually set.
-        opt_key = "syndic_finger" if self.opts.get("syndic_master") else "master_finger"
+        opt_key = "master_finger"
         # A length mismatch on the two fingerprint strings almost
         # always means the configured value was produced with a
         # different hash algorithm than the local ``hash_type`` opt.
@@ -2281,12 +2263,7 @@ class SAuth(AsyncAuth):
         self.rsa_path = os.path.join(self.opts["pki_dir"], "minion.pem")
         self._private_key = None
         self._creds = None
-        if "syndic_master" in self.opts:
-            self.mpub = "syndic_master.pub"
-        elif "alert_master" in self.opts:
-            self.mpub = "monitor_master.pub"
-        else:
-            self.mpub = "minion_master.pub"
+        self.mpub = "minion_master.pub"
         if not os.path.isfile(self.pub_path):
             self.get_keys()
 

@@ -3896,7 +3896,6 @@ class BaseHighState:
                 opts["state_top"] = salt.utils.url.create(mopts["state_top"][1:])
             else:
                 opts["state_top"] = salt.utils.url.create(mopts["state_top"])
-            opts["state_top_saltenv"] = mopts.get("state_top_saltenv", None)
             opts["nodegroups"] = mopts.get("nodegroups", {})
             opts["state_auto_order"] = mopts.get(
                 "state_auto_order", opts["state_auto_order"]

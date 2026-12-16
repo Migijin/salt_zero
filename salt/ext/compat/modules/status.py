@@ -8,19 +8,15 @@ import os
 import re
 import time
 
-import salt.channel
-import salt.config
 import salt.minion
 import salt.utils.event
 import salt.utils.files
 import salt.utils.network
 import salt.utils.path
 import salt.utils.platform
-import salt.utils.stringutils
 import salt.utils.timeutil
 from salt.exceptions import CommandExecutionError
 
-log = logging.getLogger(__file__)
 
 __virtualname__ = "status"
 
