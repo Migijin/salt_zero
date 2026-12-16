@@ -6,7 +6,7 @@ Experimental. The first release must replace Salt in the maintainer's entire hom
 
 Impact (I): 1 cosmetic, 2 convenience, 3 useful capability, 4 major operator or maintenance benefit, 5 foundational or release-critical.
 Effort (E): 1 small isolated change, 2 bounded implementation, 3 multiple components, 4 major subsystem, 5 architectural migration.
-Score = I / E. Complete the reduction phase (Z01, Z04, Z02, Z30, Z31, Z32, Z19, Z15, Z34) before modernization. Within the active phase select the highest-scoring ready task; dependencies, security fixes and release blockers override score. Z00 licensing/provenance can run independently. Estimates are relative, not dates. Split large tasks into testable PRs. All tasks are TODO unless evidence establishes otherwise. Record linked PRs and test results when closing tasks.
+Score = I / E. Complete the reduction phase (Z01, Z04, Z02, Z30, Z31, Z32, Z19, Z15, Z37, Z34) before modernization. Within the active phase select the highest-scoring ready task; dependencies, security fixes and release blockers override score. Z00 licensing/provenance can run independently. Estimates are relative, not dates. Split large tasks into testable PRs. All tasks are TODO unless evidence establishes otherwise. Record linked PRs and test results when closing tasks.
 
 ## First milestone: reduce Salt, not rewrite it
 
@@ -19,6 +19,10 @@ Start from the current fork and keep its existing runtime working. No Typer, new
 3. Remove unsupported tests, CI jobs and unnecessary modules/states/grains/utils and provider dependencies in large coherent batches. Trace indirect imports, loader aliases and virtual providers; verify the retained integration path after each batch.
 4. Move retained provider code to `salt/ext/compat`, including its provider-specific dependency closure; keep only runtime-essential utilities in core. Later extract `salt-compat` as its own installable repository/package.
 5. Remove unused topology and ancillary subsystems; verify reduced core against the same baseline. Report deletion versus relocation and remaining blockers.
+
+## Phase 1C: supported platforms and grains
+
+After Phase 1B, continue reduction using the explicit platform contract in AGENTS.md. Remove unsupported platform providers and branches, narrow grain collection to the audited required-key closure, eliminate residual unused plugin dispatch, and simplify retained configuration and loader paths. Preserve Salt resources, resource grains, T@ targeting, mine, scheduling and current highstate behavior. Retain required macOS/Windows providers even if Debian CI cannot exercise them; report unverified platform behavior rather than claiming parity. Do not add a platform matrix, rewrite POP or redesign the transport during this pass.
 
 ## Ranked backlog
 
@@ -34,7 +38,8 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 | Z32 | Prune unused non-provider subsystems | 5 | 3 | 1.67 | Z01,Z04 | Remove unused daemon/CLI/packaging integrations and other subsystems after tracing required imports and entry points; integration gate passes |
 | Z19 | Remove obsolete topology and environments | 5 | 3 | 1.67 | Z02,Z04 | Remove syndics, multi-master, GitFS and multiple saltenvs; retain needed single-master/base config behavior |
 | Z15 | Extract retained legacy providers into compatibility boundary | 5 | 3 | 1.67 | Z31 | Move needed execution/state/grain/provider utils to salt/ext/compat; preserve original virtual names, imports, loader semantics and Debian highstates |
-| Z34 | Certify reduction and measure footprint | 5 | 2 | 2.50 | Z15,Z19,Z30,Z31,Z32 | Record net deleted source/files, relocated source, dependency count, installed size and CI scope; focused Debian integration suite passes; maintainer reviews remaining keep list |
+| Z37 | Platform and grain reduction (Phase 1C) | 5 | 2 | 2.50 | Z01,Z04,Z31,Z32 | Single Debian-based master; native minions limited to Debian/Ubuntu and Debian-derived Raspberry Pi OS, macOS and Windows; remove other OS branches and residual beacons/reactors/engines; preserve resource targeting and extension contracts; audited grain-key allowlist, fewer collectors and passing Debian integration CI |
+| Z34 | Certify reduction and measure footprint | 5 | 2 | 2.50 | Z15,Z19,Z30,Z31,Z32,Z37 | Record net deleted source/files, relocated source, dependency count, installed size and CI scope; focused Debian integration suite passes; maintainer reviews remaining keep list |
 | Z00 | POP import and licensing | 3 | 1 | 3.00 | — | ext/pop is temporary tracked source; record origin SHA and preserve notices; reconcile Apache-2.0 rights before redistribution |
 | Z05 | Zalt package and Typer CLI | 5 | 2 | 2.50 | Z03,Z34 | Separate entry point/runtime paths; ping/highstate, structured output, exit codes and reserved-target escape |
 | Z03 | uv and current stable Python | 4 | 2 | 2.00 | Z34 | Reduced checkout installs reproducibly with uv; lock dependencies; confirm supported Debian architecture(s); remove relenv dependency |
