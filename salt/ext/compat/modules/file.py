@@ -168,7 +168,7 @@ def _chattr_version():
     #
     # See https://unix.stackexchange.com/a/520399/5788 for discussion.
     tune2fs = salt.utils.path.which("tune2fs")
-    if not tune2fs or salt.utils.platform.is_aix():
+    if not tune2fs:
         return None
     cmd = [tune2fs]
     result = __salt__["cmd.run"](cmd, ignore_retcode=True, python_shell=False)
@@ -580,8 +580,6 @@ def _cmp_attrs(path, attrs):
         string of attributes to compare against a given file
     """
     # lsattr for AIX is not the same thing as lsattr for linux.
-    if salt.utils.platform.is_aix():
-        return None
 
     try:
         lattrs = lsattr(path).get(path, "")
@@ -624,7 +622,7 @@ def lsattr(path):
 
         salt '*' file.lsattr foo1.txt
     """
-    if not salt.utils.path.which("lsattr") or salt.utils.platform.is_aix():
+    if not salt.utils.path.which('lsattr'):
         return None
 
     if not os.path.exists(path):

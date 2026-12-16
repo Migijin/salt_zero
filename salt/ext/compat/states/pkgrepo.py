@@ -1,84 +1,5 @@
 """
-Management of APT/DNF/YUM/Zypper package repos
-==============================================
-
-States for managing software package repositories on Linux distros. Supported
-package managers are APT, DNF, YUM and Zypper. Here is some example SLS:
-
-.. code-block:: yaml
-
-    base:
-      pkgrepo.managed:
-        - humanname: CentOS-$releasever - Base
-        - mirrorlist: http://mirrorlist.centos.org/?release=$releasever&arch=$basearch&repo=os
-        - comments:
-            - 'http://mirror.centos.org/centos/$releasever/os/$basearch/'
-        - gpgcheck: 1
-        - gpgkey: file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-6
-
-.. code-block:: yaml
-
-    base:
-      pkgrepo.managed:
-        - name: deb http://ppa.launchpad.net/wolfnet/logstash/ubuntu precise main
-        - file: /etc/apt/sources.list.d/logstash.list
-        - keyid: 28B04E4A
-        - keyserver: keyserver.ubuntu.com
-        - require_in:
-          - pkg: logstash
-
-      pkg.latest:
-        - name: logstash
-        - refresh: True
-
-.. code-block:: yaml
-
-    base:
-      pkgrepo.managed:
-        - name: deb http://www.deb-multimedia.org stable main
-        - file: /etc/apt/sources.list.d/deb-multimedia.list
-        - key_url: salt://deb-multimedia/files/marillat.pub
-
-.. code-block:: yaml
-
-    base:
-      pkgrepo.managed:
-        - name: deb http://dl.google.com/linux/chrome/deb/ stable main
-        - file: /etc/apt/sources.list.d/chrome-browser.list
-        - require_in:
-          - pkg: google-chrome-stable
-        - gpgcheck: 1
-        - key_url: https://dl-ssl.google.com/linux/linux_signing_key.pub
-
-.. code-block:: yaml
-
-    base:
-      pkgrepo.managed:
-        - ppa: wolfnet/logstash
-      pkg.latest:
-        - name: logstash
-        - refresh: True
-
-.. note::
-
-    On Ubuntu systems, the ``python-software-properties`` package should be
-    installed for better support of PPA repositories. To check if this package
-    is installed, run ``dpkg -l python-software-properties``.
-
-    On Ubuntu & Debian systems, the ``python-apt`` package is required to be
-    installed. To check if this package is installed, run ``dpkg -l python-apt``.
-    ``python-apt`` will need to be manually installed if it is not present.
-
-.. code-block:: yaml
-
-    hello-copr:
-        pkgrepo.managed:
-            - copr: mymindstorm/hello
-        pkg.installed:
-            - name: hello
-
-
-apt-key deprecated
+Manage APT repositories.
 ------------------
 ``apt-key`` is deprecated and will be last available in Debian 11 and
 Ubuntu 22.04. The recommended way to manage repo keys going forward
@@ -130,81 +51,9 @@ def __virtual__():
     return "pkg.mod_repo" in __salt__
 
 
-def managed(name, ppa=None, copr=None, aptkey=True, **kwargs):
+def managed(name, ppa=None, aptkey=True, **kwargs):
     """
-    This state manages software package repositories. Currently, :mod:`yum
-    <salt.modules.yumpkg>`, :mod:`apt <salt.modules.aptpkg>`, and :mod:`zypper
-    <salt.modules.zypperpkg>` repositories are supported.
-
-    **YUM/DNF/ZYPPER-BASED SYSTEMS**
-
-    .. note::
-        One of ``baseurl``, ``mirrorlist``, or ``metalink`` below is required.
-        Additionally, note that this state is not presently capable of managing
-        more than one repo in a single repo file, so each instance of this state
-        will manage a single repo file containing the configuration for a single repo.
-
-    name
-        This value will be used in two ways: Firstly, it will be the repo ID,
-        as seen in the entry in square brackets (e.g. ``[foo]``) for a given
-        repo. Secondly, it will be the name of the file as stored in
-        /etc/yum.repos.d (e.g. ``/etc/yum.repos.d/foo.conf``).
-
-    enabled : True
-        Whether the repo is enabled or not. Can be specified as ``True``/``False`` or
-        ``1``/``0``.
-
-    disabled : False
-        Included to reduce confusion due to APT's use of the ``disabled``
-        argument. If this is passed for a YUM/DNF/Zypper-based distro, then the
-        reverse will be passed as ``enabled``. For example passing
-        ``disabled=True`` will assume ``enabled=False``.
-
-    copr
-        Fedora and RedHat based distributions only. Use community packages
-        outside of the main package repository.
-
-        .. versionadded:: 3002
-
-    humanname
-        This is used as the ``name`` value in the repo file in
-        ``/etc/yum.repos.d/`` (or ``/etc/zypp/repos.d`` for SUSE distros).
-
-    baseurl
-        The URL to a yum repository
-
-    mirrorlist
-        A URL which points to a file containing a collection of baseurls
-
-    metalink
-        A URL for a curated list of non-stale mirrors only usable with yum/dnf
-
-        .. versionadded:: 3008.0
-
-    comments
-        Sometimes you want to supply additional information, but not as
-        enabled configuration. Anything supplied for this list will be saved
-        in the repo configuration with a comment marker (#) in front.
-
-    gpgautoimport
-        Only valid for Zypper package manager. If set to ``True``, automatically
-        trust and import the new repository signing key. The key should be
-        specified with ``gpgkey`` parameter. See details below.
-
-    Additional configuration values seen in YUM/DNF/Zypper repo files, such as
-    ``gpgkey`` or ``gpgcheck``, will be used directly as key-value pairs.
-    For example:
-
-    .. code-block:: yaml
-
-        foo:
-          pkgrepo.managed:
-            - humanname: Personal repo for foo
-            - baseurl: https://mydomain.tld/repo/foo/$releasever/$basearch
-            - gpgkey: file:///etc/pki/rpm-gpg/foo-signing-key
-            - gpgcheck: 1
-
-
+    Manage an APT repository.
     **APT-BASED SYSTEMS**
 
     ppa
@@ -434,29 +283,6 @@ def managed(name, ppa=None, copr=None, aptkey=True, **kwargs):
             else salt.utils.data.is_true(disabled)
         )
 
-    elif __grains__["os_family"] in ("RedHat", "Suse"):
-        if __grains__["os_family"] in "RedHat":
-            if copr is not None:
-                repo = ":".join(("copr", copr))
-                kwargs["name"] = name
-
-        if "humanname" in kwargs:
-            kwargs["name"] = kwargs.pop("humanname")
-
-        kwargs["enabled"] = (
-            not salt.utils.data.is_true(disabled)
-            if disabled is not None
-            else salt.utils.data.is_true(enabled)
-        )
-
-    elif __grains__["os_family"] in ("NILinuxRT", "Poky"):
-        # opkg is the pkg virtual
-        kwargs["enabled"] = (
-            not salt.utils.data.is_true(disabled)
-            if disabled is not None
-            else salt.utils.data.is_true(enabled)
-        )
-
     for kwarg in _STATE_INTERNAL_KEYWORDS:
         kwargs.pop(kwarg, None)
 
@@ -525,11 +351,7 @@ def managed(name, ppa=None, copr=None, aptkey=True, **kwargs):
                     # not explicitly set, so we don't need to update the repo
                     # if it's desired to be enabled and the 'enabled' key is
                     # missing from the repo definition
-                    if __grains__["os_family"] == "RedHat":
-                        if not salt.utils.data.is_true(sanitizedkwargs[kwarg]):
-                            break
-                    else:
-                        break
+                    break
                 else:
                     if kwarg in ("comps", "key_url"):
                         break
@@ -560,17 +382,8 @@ def managed(name, ppa=None, copr=None, aptkey=True, **kwargs):
                 if set(sanitizedkwargs[kwarg]) != set(pre[kwarg]):
                     break
             else:
-                if __grains__["os_family"] in ("RedHat", "Suse") and any(
-                    isinstance(x, bool) for x in (sanitizedkwargs[kwarg], pre[kwarg])
-                ):
-                    # This check disambiguates 1/0 from True/False
-                    if salt.utils.data.is_true(
-                        sanitizedkwargs[kwarg]
-                    ) != salt.utils.data.is_true(pre[kwarg]):
-                        break
-                else:
-                    if str(sanitizedkwargs[kwarg]) != str(pre[kwarg]):
-                        break
+                if str(sanitizedkwargs[kwarg]) != str(pre[kwarg]):
+                    break
         else:
             ret["result"] = True
             ret["comment"] = f"Package repo '{name}' already configured"
@@ -671,19 +484,6 @@ def absent(name, **kwargs):
         specified URI, dist, etc. exists _without_ an architecture, then no
         changes will be made and the state will report a ``True`` result.
 
-    **FEDORA/REDHAT-SPECIFIC OPTIONS**
-
-    copr
-        Use community packages outside of the main package repository.
-
-        .. versionadded:: 3002
-
-        .. code-block:: yaml
-
-            hello-copr:
-                pkgrepo.absent:
-                  - copr: mymindstorm/hello
-
     **UBUNTU-SPECIFIC OPTIONS**
 
     ppa
@@ -725,15 +525,10 @@ def absent(name, **kwargs):
     """
     ret = {"name": name, "changes": {}, "result": None, "comment": ""}
 
-    if "ppa" in kwargs and __grains__["os"] in ("Ubuntu", "Mint"):
+    if "ppa" in kwargs and __grains__["os"] == "Ubuntu":
         name = kwargs.pop("ppa")
         if not name.startswith("ppa:"):
             name = "ppa:" + name
-
-    if "copr" in kwargs and __grains__["os_family"] in "RedHat":
-        name = kwargs.pop("copr")
-        if not name.startswith("copr:"):
-            name = "copr:" + name
 
     remove_key = any(kwargs.get(x) is not None for x in ("keyid", "keyid_ppa"))
     if remove_key and "pkg.del_repo_key" not in __salt__:

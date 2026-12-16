@@ -225,9 +225,6 @@ def mounted(
         opts = "noowners"
 
     # Defaults is not a valid option on AIX
-    if __grains__["os"] in ["AIX"]:
-        if opts == "defaults":
-            opts = ""
 
     # Make sure that opts is correct, it can be a list or a comma delimited
     # string
@@ -736,24 +733,11 @@ def mounted(
                 config = "/etc/auto_salt"
 
             # Override default for AIX
-            elif "AIX" in __grains__["os"]:
-                config = "/etc/filesystems"
 
         if __opts__["test"]:
             if __grains__["os"] in ["MacOS", "Darwin"]:
                 out = __salt__["mount.set_automaster"](
                     name, device, fstype, opts, config, test=True
-                )
-            elif __grains__["os"] in ["AIX"]:
-                out = __salt__["mount.set_filesystems"](
-                    name,
-                    device,
-                    fstype,
-                    opts,
-                    mount,
-                    config,
-                    test=True,
-                    match_on=match_on,
                 )
             else:
                 out = __salt__["mount.set_fstab"](
@@ -808,10 +792,6 @@ def mounted(
             if __grains__["os"] in ["MacOS", "Darwin"]:
                 out = __salt__["mount.set_automaster"](
                     name, device, fstype, opts, config
-                )
-            elif __grains__["os"] in ["AIX"]:
-                out = __salt__["mount.set_filesystems"](
-                    name, device, fstype, opts, mount, config, match_on=match_on
                 )
             else:
                 out = __salt__["mount.set_fstab"](
@@ -890,14 +870,7 @@ def swap(name, persist=True, config="/etc/fstab"):
 
     if persist:
         device_key_name = "device"
-        if "AIX" in __grains__["os"]:
-            device_key_name = "dev"
-            if "/etc/fstab" == config:
-                # Override default for AIX
-                config = "/etc/filesystems"
-            fstab_data = __salt__["mount.filesystems"](config)
-        else:
-            fstab_data = __salt__["mount.fstab"](config)
+        fstab_data = __salt__["mount.fstab"](config)
         if __opts__["test"]:
             if name not in fstab_data and name not in [
                 fstab_data[item]["device"] for item in fstab_data
@@ -918,17 +891,9 @@ def swap(name, persist=True, config="/etc/fstab"):
             ):
                 return ret
 
-        if "AIX" in __grains__["os"]:
-            out = None
-            ret["result"] = False
-            ret["comment"] += ". swap not present in /etc/filesystems on AIX."
-            return ret
-        else:
-            # present, new, change, bad config
-            # Make sure the entry is in the fstab
-            out = __salt__["mount.set_fstab"](
-                "none", name, "swap", ["defaults"], 0, 0, config
-            )
+        out = __salt__["mount.set_fstab"](
+            "none", name, "swap", ["defaults"], 0, 0, config
+        )
         if out == "present":
             return ret
         if out == "new":
@@ -1021,11 +986,6 @@ def unmounted(
         if __grains__["os"] in ["MacOS", "Darwin"] and config == "/etc/fstab":
             config = "/etc/auto_salt"
             fstab_data = __salt__["mount.automaster"](config)
-        elif "AIX" in __grains__["os"]:
-            device_key_name = "dev"
-            if config == "/etc/fstab":
-                config = "/etc/filesystems"
-            fstab_data = __salt__["mount.filesystems"](config)
         else:
             fstab_data = __salt__["mount.fstab"](config)
 
@@ -1049,8 +1009,6 @@ def unmounted(
             else:
                 if __grains__["os"] in ["MacOS", "Darwin"]:
                     out = __salt__["mount.rm_automaster"](name, device, config)
-                elif "AIX" in __grains__["os"]:
-                    out = __salt__["mount.rm_filesystems"](name, device, config)
                 else:
                     out = __salt__["mount.rm_fstab"](name, device, config)
                 if out is not True:
@@ -1222,15 +1180,11 @@ def fstab_present(
     if fs_mntops == "defaults":
         if __grains__["os"] in ["MacOS", "Darwin"]:
             fs_mntops = "noowners"
-        elif __grains__["os"] == "AIX":
-            fs_mntops = ""
 
     # Adjust the config file based on the OS
     if config == "/etc/fstab":
         if __grains__["os"] in ["MacOS", "Darwin"]:
             config = "/etc/auto_salt"
-        elif __grains__["os"] == "AIX":
-            config = "/etc/filesystems"
 
     if not fs_file == "/":
         fs_file = fs_file.rstrip("/")
@@ -1252,18 +1206,6 @@ def fstab_present(
                 opts=fs_mntops,
                 config=config,
                 test=True,
-                not_change=not_change,
-            )
-        elif __grains__["os"] == "AIX":
-            out = __salt__["mount.set_filesystems"](
-                name=fs_file,
-                device=fs_spec,
-                fstype=fs_vfstype,
-                opts=fs_mntops,
-                mount=fs_mount,
-                config=config,
-                test=True,
-                match_on=match_on,
                 not_change=not_change,
             )
         else:
@@ -1306,17 +1248,6 @@ def fstab_present(
             fstype=fs_vfstype,
             opts=fs_mntops,
             config=config,
-            not_change=not_change,
-        )
-    elif __grains__["os"] == "AIX":
-        out = __salt__["mount.set_filesystems"](
-            name=fs_file,
-            device=fs_spec,
-            fstype=fs_vfstype,
-            opts=fs_mntops,
-            mount=fs_mount,
-            config=config,
-            match_on=match_on,
             not_change=not_change,
         )
     else:
@@ -1394,8 +1325,6 @@ def fstab_absent(name, fs_file, mount_by=None, config="/etc/fstab"):
     if config == "/etc/fstab":
         if __grains__["os"] in ["MacOS", "Darwin"]:
             config = "/etc/auto_salt"
-        elif __grains__["os"] == "AIX":
-            config = "/etc/filesystems"
 
     if not fs_file == "/":
         fs_file = fs_file.rstrip("/")
@@ -1404,8 +1333,6 @@ def fstab_absent(name, fs_file, mount_by=None, config="/etc/fstab"):
 
     if __grains__["os"] in ["MacOS", "Darwin"]:
         fstab_data = __salt__["mount.automaster"](config)
-    elif __grains__["os"] == "AIX":
-        fstab_data = __salt__["mount.filesystems"](config)
     else:
         fstab_data = __salt__["mount.fstab"](config)
 
@@ -1422,10 +1349,6 @@ def fstab_absent(name, fs_file, mount_by=None, config="/etc/fstab"):
     if fs_file in fstab_data:
         if __grains__["os"] in ["MacOS", "Darwin"]:
             out = __salt__["mount.rm_automaster"](
-                name=fs_file, device=fs_spec, config=config
-            )
-        elif __grains__["os"] == "AIX":
-            out = __salt__["mount.rm_filesystems"](
                 name=fs_file, device=fs_spec, config=config
             )
         else:

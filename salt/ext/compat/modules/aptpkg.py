@@ -1791,7 +1791,7 @@ def get_repo(repo, **kwargs):
     ppa_auth = kwargs.get("ppa_auth", None)
     # we have to be clever about this since the repo definition formats
     # are a bit more "loose" than in some other distributions
-    if repo.startswith("ppa:") and __grains__["os"] in ("Ubuntu", "Mint", "neon"):
+    if repo.startswith('ppa:') and __grains__['os'] == 'Ubuntu':
         # This is a PPA definition meaning special handling is needed
         # to derive the name.
         dist = __grains__["oscodename"]
@@ -1858,7 +1858,7 @@ def del_repo(repo, **kwargs):
         salt '*' pkg.del_repo "deb URL noble main"
     """
     is_ppa = False
-    if repo.startswith("ppa:") and __grains__["os"] in ("Ubuntu", "Mint", "neon"):
+    if repo.startswith('ppa:') and __grains__['os'] == 'Ubuntu':
         # This is a PPA definition meaning special handling is needed
         # to derive the name.
         is_ppa = True
@@ -2516,7 +2516,7 @@ def mod_repo(repo, saltenv="base", aptkey=True, **kwargs):
     # to ensure no one sets some key values that _shouldn't_ be changed on the
     # object itself, this is just a white-list of "ok" to set properties
     if repo.startswith("ppa:"):
-        if __grains__["os"] in ("Ubuntu", "Mint", "neon"):
+        if __grains__['os'] == 'Ubuntu':
             # secure PPAs cannot be supported as of the time of this code
             # implementation via apt-add-repository.  The code path for
             # secure PPAs should be the same as urllib method

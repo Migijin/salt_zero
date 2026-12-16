@@ -43,12 +43,6 @@ def uptime():
         key/value pairs containing uptime information, instead of the output
         from a ``cmd.run`` call.
 
-    .. versionchanged:: 2016.11.0
-        Support for OpenBSD, FreeBSD, NetBSD, MacOS, and Solaris
-
-    .. versionchanged:: 2016.11.4
-        Added support for AIX
-
     CLI Example:
 
     .. code-block:: bash

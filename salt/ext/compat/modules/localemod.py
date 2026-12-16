@@ -168,28 +168,17 @@ def get_locale():
     # localectl on SLE12 is installed but the integration is still broken in latest SP3 due to
     # config is rewritten by by many %post installation hooks in the older packages.
     # If you use it -- you will break your config. This is not the case in SLE15 anymore.
-    if lc_ctl and not (
-        __grains__["os_family"] in ["Suse"] and __grains__["osmajorrelease"] in [12]
-    ):
+    if lc_ctl:
         ret = (
             _parse_dbus_locale()
             if dbus is not None
             else _localectl_status()["system_locale"]
         ).get("LANG", "")
     else:
-        if "Suse" in __grains__["os_family"]:
-            cmd = 'grep "^RC_LANG" /etc/sysconfig/language'
-        elif "RedHat" in __grains__["os_family"]:
-            cmd = 'grep "^LANG=" /etc/sysconfig/i18n'
-        elif "Debian" in __grains__["os_family"]:
+        if "Debian" in __grains__["os_family"]:
             # this block only applies to Debian without systemd
             cmd = 'grep "^LANG=" /etc/default/locale'
-        elif "Gentoo" in __grains__["os_family"]:
-            cmd = "eselect --brief locale show"
-            return __salt__["cmd.run"](cmd).strip()
-        elif "Solaris" in __grains__["os_family"]:
-            cmd = 'grep "^LANG=" /etc/default/init'
-        else:  # don't waste time on a failing cmd.run
+        else:
             raise CommandExecutionError(
                 'Error: "{}" is unsupported!'.format(__grains__["oscodename"])
             )
@@ -215,35 +204,11 @@ def set_locale(locale):
     """
     lc_ctl = salt.utils.systemd.booted(__context__)
     if lc_ctl and not (
-        # localectl on SLE12 is installed but the integration is broken -- config is rewritten by YaST2
-        __grains__["os_family"] in ["Suse"]
-        and __grains__["osmajorrelease"] in [12]
-        # starting from Debian 13, update-locale must be used instead of localectl set-locale
-        or __grains__["os_family"] in ["Debian"]
-        and __grains__["osmajorrelease"] >= 13
+        __grains__["os_family"] == "Debian" and __grains__["osmajorrelease"] >= 13
     ):
         return _localectl_set(locale)
 
-    if "Suse" in __grains__["os_family"]:
-        # this block applies to all SUSE systems - also with systemd
-        if not __salt__["file.file_exists"]("/etc/sysconfig/language"):
-            __salt__["file.touch"]("/etc/sysconfig/language")
-        __salt__["file.replace"](
-            "/etc/sysconfig/language",
-            "^RC_LANG=.*",
-            f'RC_LANG="{locale}"',
-            append_if_not_found=True,
-        )
-    elif "RedHat" in __grains__["os_family"]:
-        if not __salt__["file.file_exists"]("/etc/sysconfig/i18n"):
-            __salt__["file.touch"]("/etc/sysconfig/i18n")
-        __salt__["file.replace"](
-            "/etc/sysconfig/i18n",
-            "^LANG=.*",
-            f'LANG="{locale}"',
-            append_if_not_found=True,
-        )
-    elif "Debian" in __grains__["os_family"]:
+    if "Debian" in __grains__["os_family"]:
         # this block only applies to Debian without systemd
         update_locale = salt.utils.path.which("update-locale")
         if update_locale is None:
@@ -253,18 +218,6 @@ def set_locale(locale):
         __salt__["cmd.run"](update_locale)  # (re)generate /etc/default/locale
         __salt__["file.replace"](
             "/etc/default/locale",
-            "^LANG=.*",
-            f'LANG="{locale}"',
-            append_if_not_found=True,
-        )
-    elif "Gentoo" in __grains__["os_family"]:
-        cmd = f"eselect --brief locale set {locale}"
-        return __salt__["cmd.retcode"](cmd, python_shell=False) == 0
-    elif "Solaris" in __grains__["os_family"]:
-        if locale not in __salt__["locale.list_avail"]():
-            return False
-        __salt__["file.replace"](
-            "/etc/default/init",
             "^LANG=.*",
             f'LANG="{locale}"',
             append_if_not_found=True,
@@ -311,7 +264,7 @@ def gen_locale(locale, **kwargs):
     .. versionadded:: 2014.7.0
 
     :param locale: Any locale listed in /usr/share/i18n/locales or
-        /usr/share/i18n/SUPPORTED for Debian and Gentoo based distributions,
+        /usr/share/i18n/SUPPORTED for Debian based distributions,
         which require the charmap to be specified as part of the locale
         when generating it.
 
@@ -323,17 +276,10 @@ def gen_locale(locale, **kwargs):
     .. code-block:: bash
 
         salt '*' locale.gen_locale en_US.UTF-8
-        salt '*' locale.gen_locale 'en_IE.UTF-8 UTF-8'    # Debian/Gentoo only
+        salt '*' locale.gen_locale 'en_IE.UTF-8 UTF-8'    # Debian only
     """
     on_debian = __grains__.get("os") == "Debian"
     on_ubuntu = __grains__.get("os") == "Ubuntu"
-    on_gentoo = __grains__.get("os_family") == "Gentoo"
-    on_suse = __grains__.get("os_family") == "Suse"
-    on_solaris = __grains__.get("os_family") == "Solaris"
-
-    if on_solaris:  # all locales are pre-generated
-        return locale in __salt__["locale.list_avail"]()
-
     locale_info = salt.utils.locales.split_locale(locale)
     locale_search_str = "{}_{}".format(
         locale_info["language"], locale_info["territory"]
@@ -344,14 +290,11 @@ def gen_locale(locale, **kwargs):
         locale_info["charmap"] = locale_info["codeset"]
         locale = salt.utils.locales.join_locale(locale_info)
 
-    if on_debian or on_gentoo:  # file-based search
+    if on_debian:
         search = "/usr/share/i18n/SUPPORTED"
         valid = __salt__["file.search"](search, f"^{locale}$", flags=re.MULTILINE)
     else:  # directory-based search
-        if on_suse:
-            search = "/usr/share/locale"
-        else:
-            search = "/usr/share/i18n/locales"
+        search = "/usr/share/i18n/locales"
 
         try:
             valid = locale_search_str in os.listdir(search)
@@ -383,8 +326,6 @@ def gen_locale(locale, **kwargs):
 
     if salt.utils.path.which("locale-gen"):
         cmd = ["locale-gen"]
-        if on_gentoo:
-            cmd.append("--generate")
         if on_ubuntu:
             cmd.append(salt.utils.locales.normalize_locale(locale))
         else:

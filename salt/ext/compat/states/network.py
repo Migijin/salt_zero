@@ -8,17 +8,6 @@ all interfaces are ignored unless specified.
 
 .. note::
 
-    RedHat-based systems (RHEL, CentOS, Scientific, etc.)
-    have been supported since version 2014.1.0.
-
-    Debian-based systems (Debian, Ubuntu, etc.) have been
-    supported since version 2017.7.0. The following options
-    are not supported: ipaddr_start, and ipaddr_end.
-
-    Other platforms are not yet supported.
-
-.. note::
-
     On Debian-based systems, networking configuration can be specified
     in `/etc/network/interfaces` or via included files such as (by default)
     `/etc/network/interfaces.d/*`. This can be problematic for configuration
@@ -132,53 +121,6 @@ Ethernet Interface
             tx: 4
             other: 4
             combined: 4
-
-Ranged Interfaces (RHEL/CentOS Only)
-************************************
-
-.. versionadded:: 2015.8.0
-
-Ranged interfaces can be created by including the word ``range`` in the
-interface name.
-
-.. important::
-    The interface type must be ``eth``.
-
-.. code-block:: yaml
-
-    eth0-range0:
-      network.managed:
-        - type: eth
-        - ipaddr_start: 192.168.1.1
-        - ipaddr_end: 192.168.1.10
-        - clonenum_start: 10
-        - mtu: 9000
-
-    bond0-range0:
-      network.managed:
-        - type: eth
-        - ipaddr_start: 192.168.1.1
-        - ipaddr_end: 192.168.1.10
-        - clonenum_start: 10
-        - mtu: 9000
-
-    eth1.0-range0:
-      network.managed:
-        - type: eth
-        - ipaddr_start: 192.168.1.1
-        - ipaddr_end: 192.168.1.10
-        - clonenum_start: 10
-        - vlan: True
-        - mtu: 9000
-
-    bond0.1-range0:
-      network.managed:
-        - type: eth
-        - ipaddr_start: 192.168.1.1
-        - ipaddr_end: 192.168.1.10
-        - clonenum_start: 10
-        - vlan: True
-        - mtu: 9000
 
 Bond Interfaces
 ***************
@@ -315,60 +257,6 @@ Bridge Interfaces
     When managing bridged interfaces on a Debian/Ubuntu based system, the
     ``ports`` argument is required. RedHat-based systems will ignore the
     argument.
-
-Network Teaming (RHEL/CentOS 7 and later)
-*****************************************
-
-.. versionadded:: 3002
-
-- Configure the members of the team interface with a ``type`` of ``teamport``,
-  and a ``team_master`` option set to the name of the bond interface.
-
-  - ``master`` also works, but will be ignored if both ``team_master`` and
-    ``master`` are present.
-
-  - If applicable, include a ``team_port_config`` option. This should be
-    formatted as a dictionary. Keep in mind that due to a quirk of PyYAML,
-    dictionaries nested under a list item must be double-indented (see example
-    below for interface ``eth5``).
-
-- Configure the team interface with a ``type`` of ``team``. The team
-  configuration should be passed via the ``team_config`` option. As with
-  ``team_port_config``, the dictionary should be double-indented.
-
-.. code-block:: yaml
-
-    eth5:
-      network.managed:
-        - type: teamport
-        - team_master: team0
-        - team_port_config:
-            prio: 100
-
-    eth6:
-      network.managed:
-        - type: teamport
-        - team_master: team0
-
-    team0:
-      network.managed:
-        - type: team
-        - ipaddr: 172.24.90.42
-        - netmask: 255.255.255.128
-        - enable_ipv6: True
-        - ipv6addr: 'fee1:dead:beef:af43::'
-        - team_config:
-            runner:
-              hwaddr_policy: by_active
-              name: activebackup
-              link_watch:
-                name: ethtool
-
-.. note::
-    While ``teamd`` must be installed to manage a team interface, it is not
-    required to configure a separate :py:func:`pkg.installed
-    <salt.states.pkg.installed>` state for it, as it will be silently installed
-    if needed.
 
 Configuring the Loopback Interface
 **********************************
@@ -654,9 +542,9 @@ def managed(name, enabled=True, **kwargs):
                         # Interface should restart to validate if it's up
                         __salt__["ip.down"](name, iface_type)
                         __salt__["ip.up"](name, iface_type)
-                        ret["changes"][
-                            "status"
-                        ] = f"Interface {name} restart to validate"
+                        ret["changes"]["status"] = (
+                            f"Interface {name} restart to validate"
+                        )
                 else:
                     __salt__["ip.up"](name, iface_type)
                     ret["changes"]["status"] = f"Interface {name} is up"
@@ -672,7 +560,6 @@ def managed(name, enabled=True, **kwargs):
 
     # Try to enslave bonding interfaces after master was created
     if iface_type == "bond" and "noifupdown" not in kwargs:
-
         if "slaves" in kwargs and kwargs["slaves"]:
             # Check that there are new slaves for this master
             present_slaves = __salt__["cmd.run"](
@@ -686,23 +573,20 @@ def managed(name, enabled=True, **kwargs):
 
             # Enslave only slaves missing in master
             if missing_slaves:
-                if __grains__["os_family"] != "Suse":
-                    ifenslave_path = __salt__["cmd.run"](["which", "ifenslave"]).strip()
-                    if ifenslave_path:
-                        log.info(
-                            "Adding slaves '%s' to the master %s",
-                            " ".join(missing_slaves),
-                            name,
-                        )
-                        cmd = [ifenslave_path, name] + list(missing_slaves)
-                        __salt__["cmd.run"](cmd, python_shell=False)
-                    else:
-                        log.error("Command 'ifenslave' not found")
-                    ret["changes"]["enslave"] = (
-                        "Added slaves '{}' to master '{}'".format(
-                            " ".join(missing_slaves), name
-                        )
+                ifenslave_path = __salt__["cmd.run"](["which", "ifenslave"]).strip()
+                if ifenslave_path:
+                    log.info(
+                        "Adding slaves '%s' to the master %s",
+                        " ".join(missing_slaves),
+                        name,
                     )
+                    cmd = [ifenslave_path, name] + list(missing_slaves)
+                    __salt__["cmd.run"](cmd, python_shell=False)
+                else:
+                    log.error("Command 'ifenslave' not found")
+                ret["changes"]["enslave"] = "Added slaves '{}' to master '{}'".format(
+                    " ".join(missing_slaves), name
+                )
             else:
                 log.info(
                     "All slaves '%s' are already added to the master %s"

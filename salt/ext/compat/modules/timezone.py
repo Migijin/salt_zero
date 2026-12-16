@@ -2,12 +2,10 @@
 Module for managing timezone on POSIX-like systems.
 """
 
-import errno
 import filecmp
 import logging
 import os
 import re
-import string
 
 import salt.utils.files
 import salt.utils.hashutils
@@ -15,7 +13,6 @@ import salt.utils.itertools
 import salt.utils.path
 import salt.utils.platform
 import salt.utils.stringutils
-from salt.config import DEFAULT_HASH_TYPE
 from salt.exceptions import CommandExecutionError, SaltInvocationError
 
 log = logging.getLogger(__name__)
@@ -59,17 +56,6 @@ def _timedatectl():
     return ret
 
 
-def _get_zone_solaris():
-    tzfile = "/etc/TIMEZONE"
-    with salt.utils.files.fopen(tzfile, "r") as fp_:
-        for line in fp_:
-            line = salt.utils.stringutils.to_unicode(line)
-            if "TZ=" in line:
-                zonepart = line.rstrip("\n").split("=")[-1]
-                return zonepart.strip("'\"") or "UTC"
-    raise CommandExecutionError("Unable to get timezone from " + tzfile)
-
-
 def _get_adjtime_timezone():
     """
     Return the timezone in /etc/adjtime of the system clock
@@ -87,56 +73,6 @@ def _get_adjtime_timezone():
         return None
 
 
-def _get_zone_sysconfig():
-    tzfile = "/etc/sysconfig/clock"
-    with salt.utils.files.fopen(tzfile, "r") as fp_:
-        for line in fp_:
-            line = salt.utils.stringutils.to_unicode(line)
-            if re.match(r"^\s*#", line):
-                continue
-            if "ZONE" in line and "=" in line:
-                zonepart = line.rstrip("\n").split("=")[-1]
-                return zonepart.strip("'\"") or "UTC"
-    raise CommandExecutionError("Unable to get timezone from " + tzfile)
-
-
-def _get_zone_etc_localtime():
-    tzfile = _get_localtime_path()
-    tzdir = "/usr/share/zoneinfo/"
-    tzdir_len = len(tzdir)
-    try:
-        olson_name = os.path.normpath(os.path.join("/etc", os.readlink(tzfile)))
-        if olson_name.startswith(tzdir):
-            return olson_name[tzdir_len:]
-    except OSError as exc:
-        if exc.errno == errno.ENOENT:
-            if "FreeBSD" in __grains__["os_family"]:
-                return get_zonecode()
-            raise CommandExecutionError(tzfile + " does not exist")
-        elif exc.errno == errno.EINVAL:
-            if "FreeBSD" in __grains__["os_family"]:
-                return get_zonecode()
-            log.warning(
-                "%s is not a symbolic link. Attempting to match it to zoneinfo files.",
-                tzfile,
-            )
-            # Regular file. Try to match the hash.
-            hash_type = __opts__.get("hash_type", DEFAULT_HASH_TYPE)
-            tzfile_hash = salt.utils.hashutils.get_hash(tzfile, hash_type)
-            # Not a link, just a copy of the tzdata file
-            for root, dirs, files in salt.utils.path.os_walk(tzdir):
-                for filename in files:
-                    full_path = os.path.join(root, filename)
-                    olson_name = full_path[tzdir_len:]
-                    if olson_name[0] in string.ascii_lowercase:
-                        continue
-                    if tzfile_hash == salt.utils.hashutils.get_hash(
-                        full_path, hash_type
-                    ):
-                        return olson_name
-    raise CommandExecutionError("Unable to determine timezone")
-
-
 def _get_zone_etc_timezone():
     tzfile = "/etc/timezone"
     try:
@@ -146,17 +82,6 @@ def _get_zone_etc_timezone():
         raise CommandExecutionError(
             f"Problem reading timezone file {tzfile}: {exc.strerror}"
         )
-
-
-def _get_zone_aix():
-    tzfile = "/etc/environment"
-    with salt.utils.files.fopen(tzfile, "r") as fp_:
-        for line in fp_:
-            line = salt.utils.stringutils.to_unicode(line)
-            if "TZ=" in line:
-                zonepart = line.rstrip("\n").split("=")[-1]
-                return zonepart.strip("'\"") or "UTC"
-    raise CommandExecutionError("Unable to get timezone from " + tzfile)
 
 
 def get_zone():
@@ -194,28 +119,8 @@ def get_zone():
 
     else:
         os_family = __grains__["os_family"]
-        if os_family in (
-            "RedHat",
-            "Suse",
-        ):
-            return _get_zone_sysconfig()
-        if os_family in (
-            "Debian",
-            "Gentoo",
-        ):
+        if os_family == "Debian":
             return _get_zone_etc_timezone()
-        if os_family in (
-            "FreeBSD",
-            "OpenBSD",
-            "NetBSD",
-            "NILinuxRT",
-            "Slackware",
-        ):
-            return _get_zone_etc_localtime()
-        if os_family in ("Solaris",):
-            return _get_zone_solaris()
-        if os_family in ("AIX",):
-            return _get_zone_aix()
     raise CommandExecutionError("Unable to get timezone")
 
 
@@ -242,8 +147,7 @@ def get_offset():
 
         salt '*' timezone.get_offset
     """
-    if "AIX" not in __grains__["os_family"]:
-        return __salt__["cmd.run"](["date", "+%z"], python_shell=False)
+    return __salt__["cmd.run"](["date", "+%z"], python_shell=False)
 
     salt_path = "/opt/salt/bin/date"
 
@@ -285,42 +189,18 @@ def set_zone(timezone):
         except CommandExecutionError:
             pass
 
-    if "Solaris" in __grains__["os_family"] or "AIX" in __grains__["os_family"]:
-        zonepath = f"/usr/share/lib/zoneinfo/{timezone}"
-    else:
-        zonepath = f"/usr/share/zoneinfo/{timezone}"
+    zonepath = f"/usr/share/zoneinfo/{timezone}"
 
-    if not os.path.exists(zonepath) and "AIX" not in __grains__["os_family"]:
+    if not os.path.exists(zonepath):
         return f"Zone does not exist: {zonepath}"
 
     tzfile = _get_localtime_path()
     if os.path.exists(tzfile):
         os.unlink(tzfile)
 
-    if "Solaris" in __grains__["os_family"]:
-        __salt__["file.sed"]("/etc/default/init", "^TZ=.*", f"TZ={timezone}")
-    elif "AIX" in __grains__["os_family"]:
-        # timezone could be Olson or Posix
-        curtzstring = get_zone()
-        cmd = ["chtz", timezone]
-        result = __salt__["cmd.retcode"](cmd, python_shell=False)
-        if result == 0:
-            return True
+    os.symlink(zonepath, tzfile)
 
-        # restore orig timezone, since AIX chtz failure sets UTC
-        cmd = ["chtz", curtzstring]
-        __salt__["cmd.retcode"](cmd, python_shell=False)
-        return False
-    else:
-        os.symlink(zonepath, tzfile)
-
-    if "RedHat" in __grains__["os_family"]:
-        __salt__["file.sed"]("/etc/sysconfig/clock", "^ZONE=.*", f'ZONE="{timezone}"')
-    elif "Suse" in __grains__["os_family"]:
-        __salt__["file.sed"](
-            "/etc/sysconfig/clock", "^TIMEZONE=.*", f'TIMEZONE="{timezone}"'
-        )
-    elif "Debian" in __grains__["os_family"] or "Gentoo" in __grains__["os_family"]:
+    if "Debian" in __grains__["os_family"]:
         with salt.utils.files.fopen("/etc/timezone", "w") as ofh:
             ofh.write(salt.utils.stringutils.to_str(timezone).strip())
             ofh.write("\n")
@@ -373,11 +253,6 @@ def zone_compare(timezone):
 
 
 def _get_localtime_path():
-    if (
-        "NILinuxRT" in __grains__["os_family"]
-        and "nilrt" in __grains__["lsb_distrib_id"]
-    ):
-        return "/etc/natinst/share/localtime"
     return "/etc/localtime"
 
 
@@ -413,11 +288,6 @@ def get_hwclock():
         )
 
     else:
-        os_family = __grains__["os_family"]
-        for family in ("RedHat", "Suse", "NILinuxRT"):
-            if family in os_family:
-                return _get_adjtime_timezone()
-
         if "Debian" in __grains__["os_family"]:
             # Original way to look up hwclock on Debian-based systems
             try:
@@ -435,84 +305,6 @@ def get_hwclock():
             except OSError as exc:
                 pass
             # Since Wheezy
-            return _get_adjtime_timezone()
-
-        if "Gentoo" in __grains__["os_family"]:
-            if not os.path.exists("/etc/adjtime"):
-                offset_file = "/etc/conf.d/hwclock"
-                try:
-                    with salt.utils.files.fopen(offset_file, "r") as fp_:
-                        for line in fp_:
-                            line = salt.utils.stringutils.to_unicode(line)
-                            if line.startswith("clock="):
-                                line = line.rstrip("\n")
-                                line = line.split("=")[-1].strip("'\"")
-                                if line == "UTC":
-                                    return line
-                                if line == "local":
-                                    return "LOCAL"
-                        raise CommandExecutionError(
-                            f"Correct offset value not found in {offset_file}"
-                        )
-                except OSError as exc:
-                    raise CommandExecutionError(
-                        "Problem reading offset file {}: {}".format(
-                            offset_file, exc.strerror
-                        )
-                    )
-            return _get_adjtime_timezone()
-
-        if "Solaris" in __grains__["os_family"]:
-            offset_file = "/etc/rtc_config"
-            try:
-                with salt.utils.files.fopen(offset_file, "r") as fp_:
-                    for line in fp_:
-                        line = salt.utils.stringutils.to_unicode(line)
-                        if line.startswith("zone_info=GMT"):
-                            return "UTC"
-                    return "localtime"
-            except OSError as exc:
-                if exc.errno == errno.ENOENT:
-                    # offset file does not exist
-                    return "UTC"
-                raise CommandExecutionError(
-                    "Problem reading offset file {}: {}".format(
-                        offset_file, exc.strerror
-                    )
-                )
-
-        if "AIX" in __grains__["os_family"]:
-            offset_file = "/etc/environment"
-            try:
-                with salt.utils.files.fopen(offset_file, "r") as fp_:
-                    for line in fp_:
-                        line = salt.utils.stringutils.to_unicode(line)
-                        if line.startswith("TZ=UTC"):
-                            return "UTC"
-                    return "localtime"
-            except OSError as exc:
-                if exc.errno == errno.ENOENT:
-                    # offset file does not exist
-                    return "UTC"
-                raise CommandExecutionError(
-                    "Problem reading offset file {}: {}".format(
-                        offset_file, exc.strerror
-                    )
-                )
-
-        if "Slackware" in __grains__["os_family"]:
-            if not os.path.exists("/etc/adjtime"):
-                offset_file = "/etc/hardwareclock"
-                try:
-                    with salt.utils.files.fopen(offset_file, "r") as fp_:
-                        for line in fp_:
-                            line = salt.utils.stringutils.to_unicode(line)
-                            if line.startswith("UTC"):
-                                return "UTC"
-                        return "localtime"
-                except OSError as exc:
-                    if exc.errno == errno.ENOENT:
-                        return "UTC"
             return _get_adjtime_timezone()
 
 
@@ -534,25 +326,7 @@ def set_hwclock(clock):
         ]
         return __salt__["cmd.retcode"](cmd, python_shell=False) == 0
     else:
-        os_family = __grains__["os_family"]
-        if os_family in ("AIX", "NILinuxRT"):
-            if clock.lower() != "utc":
-                raise SaltInvocationError("UTC is the only permitted value")
-            return True
-
         timezone = get_zone()
-
-        if "Solaris" in __grains__["os_family"]:
-            if clock.lower() not in ("localtime", "utc"):
-                raise SaltInvocationError(
-                    "localtime and UTC are the only permitted values"
-                )
-            if "sparc" in __grains__["cpuarch"]:
-                raise SaltInvocationError(
-                    "UTC is the only choice for SPARC architecture"
-                )
-            cmd = ["rtc", "-z", "GMT" if clock.lower() == "utc" else timezone]
-            return __salt__["cmd.retcode"](cmd, python_shell=False) == 0
 
         zonepath = f"/usr/share/zoneinfo/{timezone}"
 
@@ -562,37 +336,10 @@ def set_hwclock(clock):
         os.unlink("/etc/localtime")
         os.symlink(zonepath, "/etc/localtime")
 
-        if "Arch" in __grains__["os_family"]:
-            cmd = [
-                "timezonectl",
-                "set-local-rtc",
-                "true" if clock == "localtime" else "false",
-            ]
-            return __salt__["cmd.retcode"](cmd, python_shell=False) == 0
-        elif "RedHat" in __grains__["os_family"]:
-            __salt__["file.sed"](
-                "/etc/sysconfig/clock", "^ZONE=.*", f'ZONE="{timezone}"'
-            )
-        elif "Suse" in __grains__["os_family"]:
-            __salt__["file.sed"](
-                "/etc/sysconfig/clock",
-                "^TIMEZONE=.*",
-                f'TIMEZONE="{timezone}"',
-            )
-        elif "Debian" in __grains__["os_family"]:
+        if "Debian" in __grains__["os_family"]:
             if clock == "UTC":
                 __salt__["file.sed"]("/etc/default/rcS", "^UTC=.*", "UTC=yes")
             elif clock == "localtime":
                 __salt__["file.sed"]("/etc/default/rcS", "^UTC=.*", "UTC=no")
-        elif "Gentoo" in __grains__["os_family"]:
-            if clock not in ("UTC", "localtime"):
-                raise SaltInvocationError("Only 'UTC' and 'localtime' are allowed")
-            if clock == "localtime":
-                clock = "local"
-            __salt__["file.sed"]("/etc/conf.d/hwclock", "^clock=.*", f'clock="{clock}"')
-        elif "Slackware" in os_family:
-            if clock not in ("UTC", "localtime"):
-                raise SaltInvocationError("Only 'UTC' and 'localtime' are allowed")
-            __salt__["file.sed"]("/etc/hardwareclock", "^(UTC|localtime)", f"{clock}")
 
     return True

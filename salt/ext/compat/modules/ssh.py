@@ -905,17 +905,11 @@ def recv_known_host_entries(
 
         salt '*' ssh.recv_known_host_entries <hostname> enc=<enc> port=<port>
     """
-    # The following list of OSes have an old version of openssh-clients
-    # and thus require the '-t' option for ssh-keyscan
-    need_dash_t = ("CentOS-5",)
-
     cmd = ["ssh-keyscan"]
     if port:
         cmd.extend(["-p", port])
     if enc:
         cmd.extend(["-t", enc])
-    if not enc and __grains__.get("osfinger") in need_dash_t:
-        cmd.extend(["-t", "rsa"])
     if hash_known_hosts:
         cmd.append("-H")
     cmd.extend(["-T", str(timeout)])
