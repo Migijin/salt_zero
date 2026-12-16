@@ -14,10 +14,8 @@ from unittest.mock import patch
 import salt.grains.core
 import salt.modules.aptpkg
 import salt.modules.kmod
-import salt.utils.extmods
 import salt.states.pkg
 import salt.utils.mount
-import salt.utils.platform
 import salt.utils.pkg.deb
 import yaml
 
@@ -30,7 +28,9 @@ import salt.loader.context
 import salt.minion
 import salt.runners.winrepo
 import salt.utils.dateutils
+import salt.utils.extmods
 import salt.utils.minions
+import salt.utils.platform
 
 
 def exercise(root: Path, children: list) -> None:
