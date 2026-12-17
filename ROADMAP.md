@@ -117,3 +117,8 @@ passed at 1b549ee370.
 - Z19 and Z32 removed extension environment discovery, multi-master loader and scheduler branches, Thorium dispatch and obsolete configuration. Follow up on remaining environment parameters and shutdown warnings.
 - Z15 moved the Git configuration and reduced resolver helpers behind existing imports. Independent packaging and dynamic extension parity remain open.
 - Z34 measured 239,440 runtime Python lines, 30 declared runtime requirements and 8,191,489 bytes of installed package content. The reduction gate awaits maintainer review and broader parity evidence.
+
+## Phase 1D evidence
+
+- Z32 through 1d8c635f8f flattened ACL and pillar, removed two dormant plugin families and simplified sync, logging, configuration, presence and channel plumbing. The [runtime audit](docs/runtime-audit.md) records the remaining package boundaries.
+- Z34 measured 43 to 39 runtime directories, 41 to 36 packages and 239,440 to 236,691 runtime Python lines. The [reduction report](docs/reduction-report.md#phase-1d) separates relocation and deletion. The isolated Debian arm64 wheel and [hosted Debian integration](https://github.com/Migijin/salt_zero/actions/runs/50137505162) passed. Maintainer review, shutdown warnings and broader parity remain open.

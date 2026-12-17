@@ -1,4 +1,4 @@
-# Runtime audit through Phase 1C
+# Runtime audit through Phase 1D
 
 Paths are relative to salt/. Counts are physical source lines. Consumer examples
 come from AST imports and literal injected calls normalized to public Salt
@@ -7,9 +7,9 @@ show former consumers. Imports may be conditional. Loader categories and
 aliases indicate possible dispatch. See capabilities.md for observed functions.
 Core interfaces support the listed callers or loader paths. Compat candidates
 can leave with their providers. Unreferenced shared helpers were checked separately.
-The package marker, Debian network templates and Git SSH wrappers are data.
+Debian network templates and Git SSH wrappers are data.
 
-Phase 1C updated physical counts for current files. Historical rows retain
+Phase 1D updated physical counts for current files. Historical rows retain
 their earlier size. See [grain consumers](grains.md) for the current platform
 edges. In particular, cmdmod still imports extra.shell, core uses cmdmod and
 resolver parsing, and config reads psutil independently. Disk discovery,
@@ -20,32 +20,56 @@ operating systems differ from the native host. Git configuration parsing
 serves WinRepo. Shared POSIX file, process, interface and account primitives
 remain necessary across the supported hosts.
 
+## Structural review for Z32
+
+* ACL and pillar now use ordinary modules. Neither had children, relative imports,
+  package resources or a package path consumer. Class module names survive
+  serialization. The loader discovers external pillar plugins from extension
+  directories independently. Logging keeps handlers and mixins as siblings.
+* Authentication, cache, executors, fileserver, matchers, output, renderers,
+  resources, returners, runners, serializers and wheel retain loader namespaces.
+  Modules, states, grains and utilities use package paths for compatibility
+  overlays. The ext and compat parents support regular package discovery.
+  The provider pkg package preserves direct imports of pkg.deb.
+* CLI, client, channel, config, defaults, loader and transport have distinct
+  submodules. Channel factories still bind authentication and loop lifetime.
+  Transport base classes have both TCP and ZeroMQ consumers. Keep daemons.masterapi,
+  platform.win, utils.decorators and utils.validate for their imported children.
+  Template trees are data. No executable package marker is needed.
+* The only disk dictionary consumer stored master presence. Two functions now
+  preserve atomic writes, the hour expiry and both historical file layouts.
+  Connection and regex caches have independent lifetimes. Pool routing keeps
+  its own option validation because its default ignores pillar transport.
+* Remaining loader entry functions expose public Salt names. Further merging
+  would change discovery, import paths or process and event loop ownership.
+
 | File | Lines | Decision and role | Consumer examples or entry |
 |---|---:|---|---|
 | __init__.py | 220 | Core · engine | _compat, _logging, _logging.handlers +315 |
-| _compat.py | 17 | Core · engine | ext.win_inet_pton, matchers.ipcidr_match, minion +9 |
-| _logging/__init__.py | 53 | Core · logging | _logging.mixins, cli.caller, client.mixins +8 |
-| _logging/handlers.py | 169 | Core · logging | _logging.impl |
-| _logging/impl.py | 1162 | Core · logging | _logging |
-| _logging/mixins.py | 165 | Core · logging | _logging.handlers, _logging.impl |
+| _compat.py | 15 | Core · engine | ext.win_inet_pton, matchers.ipcidr_match, minion +9 |
+| _logging/__init__.py | 1051 | Core · logging | _logging.mixins, cli.caller, client.mixins +8 |
+| _logging/handlers.py | 169 | Core · logging | _logging |
+| _logging/impl.py | 1162 | Moved · Phase 1D | _logging/__init__.py |
+| _logging/mixins.py | 165 | Core · logging | _logging.handlers, _logging |
 | _process_role.py | 43 | Core · engine | scripts, transport.zeromq |
-| acl/__init__.py | 537 | Core · publisher authorization | daemons.masterapi, master |
+| acl/__init__.py | 537 | Moved · Phase 1D | acl.py |
+| acl.py | 537 | Core · publisher authorization | daemons.masterapi, master |
 | auth/__init__.py | 738 | Core · external authentication | cli.salt, daemons.masterapi, key +3 |
 | auth/pam.py | 422 | Core · external authentication | loader pam |
 | beacons/__init__.py | 581 | Removed · engine | minion |
-| cache/__init__.py | 375 | Core · local data and keys | auth, channel.server, client +12 |
+| cache/__init__.py | 355 | Core · local data and keys | auth, channel.server, client +12 |
 | cache/localfs.py | 212 | Core · local data and keys | utils.resource_registry |
 | cache/localfs_key.py | 639 | Core · local data and keys | loader localfs_key |
 | cache/mmap_cache.py | 380 | Removed · local data and keys | loader mmap_cache |
 | cache/mmap_key.py | 437 | Removed · local data and keys | loader mmap_key |
 | channel/__init__.py | 0 | Core · authenticated RPC | package |
-| channel/client.py | 804 | Core · authenticated RPC | auth, cli.caller, client +15 |
-| channel/server.py | 1692 | Core · authenticated RPC | master |
+| channel/client.py | 790 | Core · authenticated RPC | auth, cli.caller, client +15 |
+| channel/server.py | 1707 | Core · authenticated RPC | master |
 | cli/__init__.py | 3 | Core · service and admin commands | package |
 | cli/batch.py | 720 | Core · service and admin commands | cli.batch_async, cli.salt, client |
 | cli/batch_async.py | 604 | Core · service and admin commands | master |
 | cli/call.py | 128 | Core · service and admin commands | scripts |
-| cli/caller.py | 576 | Core · service and admin commands | cli.call |
+| cli/caller.py | 551 | Core · service and admin commands | cli.call |
 | cli/cp.py | 272 | Core · service and admin commands | scripts |
 | cli/daemons.py | 439 | Core · service and admin commands | minion, scripts |
 | cli/key.py | 30 | Core · service and admin commands | scripts |
@@ -55,7 +79,7 @@ remain necessary across the supported hosts.
 | client/mixins.py | 701 | Core · remote jobs | runner, wheel |
 | cluster/__init__.py | 1 | Removed · engine | master |
 | cluster/healthchecks.py | 179 | Moved · engine | master |
-| config/__init__.py | 3010 | Core · config validation | cache, cli.call, client +24 |
+| config/__init__.py | 3002 | Core · config validation | cache, cli.call, client +24 |
 | config/schemas/__init__.py | 8 | Removed · config validation | package |
 | config/schemas/common.py | 58 | Removed · config validation | config.schemas.minion |
 | config/schemas/esxcluster.py | 226 | Removed · config validation | loader esxcluster |
@@ -67,13 +91,13 @@ remain necessary across the supported hosts.
 | config/schemas/vcenter.py | 52 | Removed · config validation | loader vcenter |
 | config/worker_pools.py | 264 | Core · config validation | channel.server, config, master |
 | crypt.py | 2507 | Core · engine | channel.client, channel.server, config +11 |
-| daemons/__init__.py | 227 | Core · master request API | package |
-| daemons/masterapi.py | 1749 | Core · master request API | channel.server, master, runners.mine |
+| daemons/__init__.py | 1 | Core · masterapi package marker | package |
+| daemons/masterapi.py | 1706 | Core · master request API | channel.server, master, runners.mine |
 | defaults/__init__.py | 62 | Core · protocol constants | daemons.masterapi, master, matchers.grain_match +14 |
 | defaults/events.py | 12 | Core · protocol constants | loader, loader.lazy, minion +1 |
-| defaults/exitcodes.py | 46 | Core · protocol constants | _logging.impl, cli.call, cli.caller +18 |
+| defaults/exitcodes.py | 46 | Core · protocol constants | _logging, cli.call, cli.caller +18 |
 | engines/__init__.py | 220 | Removed · engine | master, minion |
-| exceptions.py | 640 | Core · engine | _logging.impl, auth, cache +158 |
+| exceptions.py | 640 | Core · engine | _logging, auth, cache +158 |
 | executors/__init__.py | 3 | Core · job execution | package |
 | executors/direct_call.py | 10 | Core · job execution | loader direct_call |
 | executors/splay.py | 82 | Removed · job execution | loader splay |
@@ -217,8 +241,8 @@ remain necessary across the supported hosts.
 | ext/win_inet_pton.py | 105 | Core · vendored compatibility | utils.validate.net |
 | ext/zipp.py | 353 | Removed · vendored compatibility | ext.importlib_metadata |
 | features.py | 26 | Core · engine | config |
-| fileclient.py | 1578 | Core · engine | modules.cp, modules.defaults, pillar +3 |
-| fileserver/__init__.py | 910 | Core · local roots | daemons.masterapi, fileclient, fileserver.roots +4 |
+| fileclient.py | 1555 | Core · engine | modules.cp, modules.defaults, pillar +3 |
+| fileserver/__init__.py | 902 | Core · local roots | daemons.masterapi, fileclient, fileserver.roots +4 |
 | fileserver/roots.py | 496 | Core · local roots | loader roots |
 | grains/__init__.py | 8 | Core · platform discovery | package |
 | grains/minion_process.py | 9 | Core · platform discovery | loader minion_process |
@@ -226,12 +250,12 @@ remain necessary across the supported hosts.
 | grains/package.py | 26 | Removed · platform discovery | loader package |
 | grains/truststore.py | 44 | Removed · platform discovery | loader truststore |
 | key.py | 1447 | Core · engine | cli.key, daemons.masterapi, master +3 |
-| loader/__init__.py | 1593 | Core · extension discovery | _logging.impl, auth, cache +29 |
+| loader/__init__.py | 1478 | Core · extension discovery | _logging, auth, cache +29 |
 | loader/context.py | 194 | Core · extension discovery | cli.caller, loader, loader.dunder +8 |
 | loader/dunder.py | 14 | Core · extension discovery | modules.cp, utils.templates |
 | loader/lazy.py | 1742 | Core · extension discovery | minion |
-| log_handlers/__init__.py | 0 | Core · logging extensions | package |
-| master.py | 3948 | Core · engine | channel.server, cli.daemons, transport.tcp +2 |
+| log_handlers/__init__.py | 0 | Removed · Phase 1D | package |
+| master.py | 3927 | Core · engine | channel.server, cli.daemons, transport.tcp +2 |
 | matchers/__init__.py | 0 | Core · target evaluation | package |
 | matchers/cache_match.py | 40 | Core · target evaluation | loader cache_match |
 | matchers/cluster_match.py | 61 | Removed · target evaluation | loader cluster_match |
@@ -269,7 +293,7 @@ remain necessary across the supported hosts.
 | modules/pillar.py | 882 | Core · execution interface | modules.gpg, states.file |
 | modules/publish.py | 343 | Core · execution interface | modules.schedule |
 | modules/salt_version.py | 176 | Core · execution interface | loader salt_version |
-| modules/saltutil.py | 1914 | Core · execution interface | modules.grains, modules.state, states.network +2 |
+| modules/saltutil.py | 1834 | Core · execution interface | modules.grains, modules.state, states.network +2 |
 | modules/schedule.py | 1575 | Core · execution interface | loader schedule |
 | modules/sdb.py | 90 | Removed · execution interface | loader sdb |
 | modules/slsutil.py | 605 | Core · execution interface | loader slsutil |
@@ -289,7 +313,8 @@ remain necessary across the supported hosts.
 | output/txt.py | 39 | Core · CLI results | loader txt |
 | output/yaml_out.py | 67 | Core · CLI results | loader yaml |
 | payload.py | 357 | Core · engine | cache.localfs, channel.client, channel.server +31 |
-| pillar/__init__.py | 1522 | Core · per-minion data | daemons.masterapi, master, minion +5 |
+| pillar/__init__.py | 1522 | Moved · Phase 1D | pillar.py |
+| pillar.py | 1436 | Core · per-minion data | daemons.masterapi, master, minion +5 |
 | platform/__init__.py | 0 | Core · platform APIs | package |
 | platform/win.py | 1444 | Core · platform APIs | modules.cmdmod, modules.win_file, utils.win_runas |
 | proxy/__init__.py | 3 | Removed · engine | package |
@@ -315,7 +340,7 @@ remain necessary across the supported hosts.
 | runners/mine.py | 67 | Core · master administration | loader mine |
 | runners/pillar.py | 184 | Core · master administration | loader pillar |
 | runners/salt.py | 167 | Core · master administration | loader salt |
-| runners/saltutil.py | 591 | Core · master administration | loader saltutil |
+| runners/saltutil.py | 106 | Core · master administration | loader saltutil |
 | runners/state.py | 451 | Core · master administration | modules.state |
 | runners/winrepo.py | 165 | Core · master administration | modules.winrepo |
 | scripts.py | 465 | Core · engine | entry point |
@@ -328,20 +353,20 @@ remain necessary across the supported hosts.
 | serializers/tomlmod.py | 70 | Removed · wire or file formats | loader toml |
 | serializers/yaml.py | 133 | Core · wire or file formats | loader yaml |
 | serializers/yamlex.py | 424 | Core · wire or file formats | utils.dictupdate |
-| state.py | 4934 | Core · engine | daemons.masterapi, master, modules.saltutil +6 |
+| state.py | 4882 | Core · engine | daemons.masterapi, master, modules.saltutil +6 |
 | states/__init__.py | 8 | Core · state adapters | package |
 | states/module.py | 726 | Core · state adapters | loader module |
 | states/saltmod.py | 1149 | Core · state adapters | loader salt |
-| states/saltutil.py | 295 | Core · state adapters | loader saltutil |
+| states/saltutil.py | 267 | Core · state adapters | loader saltutil |
 | states/test.py | 139 | Core · state adapters | loader test |
 | syspaths.py | 183 | Core · engine | cache, client, config +17 |
 | template.py | 244 | Core · engine | loader, minion, modules.slsutil +5 |
-| templates/__init__.py | 3 | Core · provider assets | package |
+| templates/__init__.py | 3 | Removed · Phase 1D | package |
 | tokens/__init__.py | 16 | Removed · external auth sessions | package |
 | tokens/localfs.py | 98 | Removed · external auth sessions | loader localfs |
 | tokens/rediscluster.py | 161 | Removed · external auth sessions | loader rediscluster |
-| tops/__init__.py | 3 | Core · top extensions | package |
-| transport/__init__.py | 34 | Core · messaging and IPC | channel.server, master, minion +5 |
+| tops/__init__.py | 3 | Removed · Phase 1D | package |
+| transport/__init__.py | 23 | Core · messaging and IPC | channel.server, master, minion +5 |
 | transport/base.py | 593 | Core · messaging and IPC | channel.server, transport, transport.tcp +1 |
 | transport/frame.py | 110 | Core · messaging and IPC | channel.client, channel.server, payload +1 |
 | transport/local.py | 53 | Core · messaging and IPC | transport.base |
@@ -357,20 +382,20 @@ remain necessary across the supported hosts.
 | utils/batch_output.py | 360 | Core · shared helper | cli.batch, cli.salt, master +1 |
 | utils/batch_state.py | 521 | Core · shared helper | cli.batch, cli.salt, master +1 |
 | utils/beacons.py | 26 | Removed · shared helper | loader beacons |
-| utils/cache.py | 428 | Core · shared helper | channel.server, master, utils.event +3 |
-| utils/channel.py | 73 | Core · shared helper | channel.server, master |
+| utils/cache.py | 187 | Core · presence, connection and regex caches | channel.server, master, utils.event +3 |
+| utils/channel.py | 32 | Core · shared helper | channel.server, master |
 | utils/client_event.py | 990 | Core · shared helper | client, master, runner |
 | utils/color.py | 89 | Core · shared helper | output.highstate, output.key, output.nested +1 |
 | utils/compat.py | 73 | Core · shared helper | modules.grains |
 | utils/configparser.py | 274 | Moved · provider helper | utils.gitfs |
 | utils/context.py | 251 | Core · shared helper | loader, loader.lazy, minion +1 |
 | utils/crypt.py | 144 | Core · shared helper | crypt, key, modules.pillar +5 |
-| utils/ctx.py | 30 | Core · shared helper | _logging.impl, master, minion |
+| utils/ctx.py | 30 | Core · shared helper | _logging, master, minion |
 | utils/data.py | 1949 | Core · shared helper | config, fileclient, grains.extra +78 |
 | utils/datastructures.py | 66 | Core · shared helper | state, utils.yamldumper |
 | utils/dateutils.py | 57 | Core · shared helper | modules.win_useradd, states.user, utils.templates |
 | utils/debug.py | 139 | Core · shared helper | master, minion, scripts |
-| utils/decorators/__init__.py | 869 | Core · shared helper | auth, cache, crypt +8 |
+| utils/decorators/__init__.py | 271 | Core · shared helper | auth, cache, crypt +8 |
 | utils/decorators/extension_deprecation.py | 43 | Core · shared helper | loader.lazy |
 | utils/decorators/jinja.py | 79 | Core · shared helper | modules.match, utils.data, utils.dateutils +11 |
 | utils/decorators/path.py | 48 | Core · shared helper | modules.archive, modules.disk, modules.network +4 |
@@ -380,13 +405,13 @@ remain necessary across the supported hosts.
 | utils/dictupdate.py | 327 | Core · shared helper | config, daemons.masterapi, loader +12 |
 | utils/dns.py | 1245 | Moved · provider helper | grains.core, modules.debian_ip |
 | utils/doc.py | 76 | Core · shared helper | client.mixins, modules.sysmod |
-| utils/entrypoints.py | 63 | Core · shared helper | loader, version |
+| utils/entrypoints.py | 47 | Core · shared helper | loader, version |
 | utils/environment.py | 74 | Core · shared helper | modules.aptpkg |
 | utils/error.py | 54 | Core · shared helper | client, client.mixins, minion +3 |
 | utils/event.py | 1437 | Core · shared helper | channel.client, channel.server, cli.batch_async +30 |
 | utils/extmods.py | 156 | Core · shared helper | minion, modules.saltutil, runners.saltutil |
 | utils/filebuffer.py | 109 | Core · shared helper | modules.file, utils.find |
-| utils/files.py | 1104 | Core · shared helper | _logging.impl, auth, cache.localfs +115 |
+| utils/files.py | 1104 | Core · shared helper | _logging, auth, cache.localfs +115 |
 | utils/find.py | 744 | Core · shared helper | modules.file |
 | utils/functools.py | 212 | Core · shared helper | modules.aptpkg, modules.cp, modules.cron +19 |
 | utils/grain_target_cache.py | 292 | Removed · shared helper | utils.minions, utils.mmap_trie_index |
@@ -394,7 +419,7 @@ remain necessary across the supported hosts.
 | utils/hashutils.py | 219 | Core · shared helper | fileclient, fileserver.roots, modules.file +14 |
 | utils/healthchecks.py | 166 | Core · shared helper | master |
 | utils/http.py | 1114 | Core · shared helper | fileclient, modules.file, modules.http +1 |
-| utils/immutabletypes.py | 121 | Core · shared helper | _logging.impl, config, modules.gpg +2 |
+| utils/immutabletypes.py | 121 | Core · shared helper | _logging, config, modules.gpg +2 |
 | utils/itertools.py | 84 | Core · shared helper | cli.cp, modules.aptpkg, modules.file +4 |
 | utils/jid.py | 139 | Core · shared helper | cli.batch, cli.caller, cli.salt +16 |
 | utils/jinja.py | 1429 | Core · shared helper | utils.templates |
@@ -410,12 +435,12 @@ remain necessary across the supported hosts.
 | utils/migrations.py | 52 | Core · shared helper | cli.daemons |
 | utils/mine.py | 109 | Core · shared helper | daemons.masterapi, modules.mine |
 | utils/minion.py | 148 | Core · shared helper | cli.caller, minion, modules.saltutil +1 |
-| utils/minions.py | 1777 | Core · shared helper | auth, channel.server, cli.cp +15 |
+| utils/minions.py | 1773 | Core · shared helper | auth, channel.server, cli.cp +15 |
 | utils/mmap_cache.py | 2480 | Removed · shared helper | cache.mmap_cache, cache.mmap_key, utils.mmap_trie_index +1 |
 | utils/mmap_trie_index.py | 1652 | Removed · shared helper | utils.minions |
 | utils/msgpack.py | 154 | Core · shared helper | modules.state, payload, returners.local_cache +7 |
 | utils/network.py | 2103 | Core · shared helper | auth, cli.daemons, client +22 |
-| utils/optsdict.py | 1300 | Core · shared helper | config, loader.lazy, minion +3 |
+| utils/optsdict.py | 853 | Core · shared helper | config, loader.lazy, minion +3 |
 | utils/ostruststore.py | 132 | Core · shared helper | cli.daemons, grains.truststore |
 | utils/package.py | 32 | Core · shared helper | auth.pam, grains.package, modules.pip +1 |
 | utils/parsers.py | 3000 | Core · shared helper | cli.call, cli.cp, cli.daemons +3 |
@@ -442,19 +467,19 @@ remain necessary across the supported hosts.
 | utils/stringutils.py | 676 | Core · shared helper | acl, cache.localfs_key, channel.client +93 |
 | utils/tarfileutil.py | 67 | Core · shared helper | modules.state, states.archive |
 | utils/templates.py | 730 | Core · shared helper | exceptions, fileclient, modules.archive +8 |
-| utils/textformat.py | 178 | Core · shared helper | _logging.impl, utils.color |
+| utils/textformat.py | 178 | Core · shared helper | _logging, utils.color |
 | utils/timed_subprocess.py | 105 | Core · shared helper | modules.cmdmod |
 | utils/timeout.py | 48 | Removed · shared helper | loader timeout |
 | utils/timeutil.py | 148 | Core · shared helper | modules.aptpkg, modules.status, modules.system |
 | utils/tracing.py | 513 | Removed · shared helper | channel.client, channel.server, cli.call +4 |
 | utils/url.py | 197 | Core · shared helper | fileclient, fileserver, modules.cmdmod +18 |
-| utils/user.py | 425 | Core · shared helper | _logging.impl, auth, auth.pam +23 |
+| utils/user.py | 425 | Core · shared helper | _logging, auth, auth.pam +23 |
 | utils/validate/__init__.py | 4 | Core · shared helper | package |
 | utils/validate/net.py | 100 | Core · shared helper | modules.debian_ip, modules.network, modules.win_network +1 |
 | utils/validate/path.py | 74 | Core · shared helper | config, modules.network, modules.win_timezone +1 |
 | utils/validate/user.py | 23 | Removed · shared helper | loader user |
 | utils/value.py | 15 | Removed · shared helper | loader value |
-| utils/verify.py | 834 | Core · shared helper | _logging.impl, cache.localfs_key, channel.client +20 |
+| utils/verify.py | 834 | Core · shared helper | _logging, cache.localfs_key, channel.client +20 |
 | utils/versions.py | 708 | Core · shared helper | client.mixins, config, fileclient +46 |
 | utils/vt.py | 854 | Core · shared helper | modules.cmdmod |
 | utils/xdg.py | 14 | Core · shared helper | config, utils.parsers |

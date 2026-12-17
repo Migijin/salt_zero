@@ -1,4 +1,4 @@
-> For current measurements and results, see [Phase 1C](#phase-1c).
+> For current measurements and results, see [Phase 1D](#phase-1d).
 
 # Phase 1 reduction
 
@@ -516,3 +516,95 @@ Raspberry Pi OS, macOS or Windows execution, PAM login, full resource
 publication, dynamic formula parity or coexistence on production hosts.
 No POP or transport redesign was attempted. Revert the PR to restore the
 Phase 1B runtime and previous discovery behavior.
+
+## Phase 1D
+
+Z32 and Z34 compare merged PR #7 (`38ad144dbf`) with runtime `1d8c635f8f`.
+The previous tables retain the upstream and earlier phase measurements.
+
+| Measure | Phase 1C | Phase 1D | Net decrease |
+|---|---:|---:|---:|
+| Tracked files | 699 | 695 | 4 |
+| All Python lines | 248530 | 245826 | 2704 |
+| Directories under salt including salt | 43 | 39 | 4 |
+| Regular packages under salt | 41 | 36 | 5 |
+| Runtime Python files | 387 | 383 | 4 |
+| Runtime Python lines | 239440 | 236691 | 2749 (1.15%) |
+| Uncompressed wheel salt/ files | 397 | 393 | 4 |
+| Uncompressed wheel salt/ bytes | 8191489 | 8105015 | 86474 |
+| Declared runtime requirements | 30 | 30 | 0 |
+| Debian workflows | 1 | 1 | 0 |
+
+Use `python3 docs/measure.py` for repository totals. Count distinct non-dot
+ancestors of tracked salt/ files, packages containing __init__.py and
+physical lines from Python files using bytes.splitlines(). Sum uncompressed
+salt/ member sizes in the wheel. The runtime diff adds 1,343 lines and removes
+4,092 including moves. Only the net change counts toward reduction. Integration
+coverage adds 45 lines. The pillar engine changes measurement groups from
+plugins to engine because it now lives directly under salt/.
+
+### Relocation and simplification
+
+* The initial ACL and pillar moves preserved all 537 and 1,522 lines.
+  Subsequent pillar changes share driver choice, remote initialization and
+  request construction. Logging absorbed its private impl module. Comparing
+  baseline sources with final destinations using SequenceMatcher on lines
+  with autojunk disabled found 537, 1,352 and 1,049 matching lines respectively.
+  The Debian and Git template directories still ship all nine assets.
+* Five forwarding definitions disappeared from constructor and decorator paths
+  (`Caller.factory`, `ZeroMQCaller.__init__`, `CkMinions.factory`,
+  `salt.cache.factory` and the inner `ensure_unicode_args` wrapper).
+  The cache factory name remains an alias. The CLI uses one Caller class.
+  Two pool routing wrappers and an unused client constructor were removed.
+  Loop selection has one implementation across three channel paths.
+* Fourteen named runner sync operations share one dispatch implementation.
+  Six obsolete sync functions covered tops, logging extensions and roster.
+  No configured master tops provider was found. An optional template reference
+  remains outside the repository. Configuring master_tops now fails explicitly.
+  Custom logging plugins and private _logging.impl imports are unsupported.
+* Configuration retains copy-on-write and the previous pickle argument slot.
+  Enabling removed mutation tracing raises an error. Presence persistence
+  replaces a generic cache factory and disk dictionary hierarchy. The unused
+  context cache decorator and class were removed. No Python extension consumers
+  were found for the removed cache and pool helpers.
+* See the [runtime audit](runtime-audit.md) for package retention and consumers.
+  Further consolidation of resource overlays, synchronous and asynchronous
+  clients, transport implementations or loader contracts requires separate
+  compatibility work. No provider migration or transport redesign occurred.
+
+### Verification
+
+The local test root used Debian 13.8 arm64, a private physical copy of Python
+3.13, a new empty dependency directory and a private build cache. The launcher
+verified canonical destinations, rejected symlinked install paths and used
+copy mode. The initial host launcher path for chroot was corrected before
+running the suite. No production service, keys or state roots were used.
+
+From a tracked archive, the disposable harness ran these commands with
+absolute paths under its private temporary directory.
+
+```sh
+uv build --wheel --python "$PY" --out-dir "$D/dist" "$D/src"
+uv pip install --only-binary :all: --python "$PY" --target "$D/root/deps" "$D/dist"/*.whl
+diff -qr --exclude=__pycache__ "$D/src/salt" "$D/root/deps/salt"
+sudo -n unshare --net --mount --pid --fork --kill-child --mount-proc /bin/bash "$D/isolated"
+```
+
+The last command mounted private proc, dev and tmp, enabled loopback and ran
+`/python/bin/python3.13 -u /work/integration.py` as uid 65534 inside chroot
+with PYTHONPATH=/deps. The wheel passed ZIP integrity and tree comparison.
+Installed imports, ACL and pillar class pickle identity, log record pickle,
+nested configuration isolation, old and current presence formats and expiry,
+external pillar and resource plugin loading all have synthetic coverage.
+`ruff check --no-cache --select F821 salt tests`,
+`ruff check --no-cache tests docs salt/utils/cache.py` and
+`git diff --check master` passed.
+
+The isolated suite exited 0 at both 2ac498671e and 1d8c635f8f, with no skips.
+The [hosted Debian run](https://github.com/Migijin/salt_zero/actions/runs/50137505162)
+passed at 1d8c635f8f. Checks cover real master and minion authentication,
+pending key exclusion, remote execution, scheduling, mine, resource registration
+and targeting, pillar isolation, dry run, requisites, highstate, idempotence
+and failure propagation. Client configuration deprecation and event cleanup
+warnings remain under review. No live PAM, macOS, Windows or whole-lab
+certification is implied.
