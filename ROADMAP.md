@@ -35,22 +35,24 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 | Z19 | Remove obsolete topology and environments | 5 | 3 | 1.67 | Z02,Z04 | Remove syndics, multi-master, GitFS and multiple saltenvs; retain needed single-master/base config behavior |
 | Z15 | Extract retained legacy providers into compatibility boundary | 5 | 3 | 1.67 | Z31 | Move needed execution/state/grain/provider utils to salt/ext/compat; preserve original virtual names, imports, loader semantics and Debian highstates |
 | Z37 | Restrict native platforms and audit grains | 5 | 3 | 1.67 | Z01,Z04 | Limit masters to Debian-family hosts and minions to the specified Linux hosts, macOS and Windows. Document consumer-backed grains, preserve external resource targeting and pass the Debian gate. |
-| Z34 | Certify reduction and measure footprint | 5 | 2 | 2.50 | Z15,Z19,Z30,Z31,Z32 | Record net deleted source/files, relocated source, dependency count, installed size and CI scope; focused Debian integration suite passes; maintainer reviews remaining keep list |
+| Z34 | Certify reduction and measure footprint | 5 | 2 | 2.50 | Z15,Z19,Z30,Z31,Z32,Z37 | Record net deleted source/files, relocated source, dependency count, installed size and CI scope; focused Debian integration suite passes; maintainer reviews remaining keep list |
 | Z00 | POP import and licensing | 3 | 1 | 3.00 | — | ext/pop is temporary tracked source; record origin SHA and preserve notices; reconcile Apache-2.0 rights before redistribution |
 | Z05 | Zalt package and Typer CLI | 5 | 2 | 2.50 | Z03,Z34 | Separate entry point/runtime paths; ping/highstate, structured output, exit codes and reserved-target escape |
 | Z03 | uv and current stable Python | 4 | 2 | 2.00 | Z34 | Reduced checkout installs reproducibly with uv; lock dependencies; confirm supported Debian architecture(s); remove relenv dependency |
 | Z06 | Configuration and service CLI | 4 | 2 | 2.00 | Z05 | Schema-aware get/set/list/validate, secret masking, idempotent master/minion install/start/stop/status/uninstall |
-| Z07 | POP characterization and integration design | 4 | 2 | 2.00 | Z00,Z34 | Characterize imported hub/loader/contracts; design migration into native core; ext/pop not a permanent dependency |
+| Z07 | POP loader parity evaluation | 5 | 2 | 2.50 | Z04 | Inspect imported pns and retained Salt loader, establish capability/consumer matrix, executable parity probes, async/context design and licensing gaps; evaluation only may precede Z34 |
 | Z08 | Default `jinja\|yte` renderer (aio-yte) | 4 | 2 | 2.00 | Z03,Z04 | Run Jinja text preprocessing then aio-yte structured YAML rendering; verify intermediate data types; test native YTE, mixed templates, existing `jinja\|yaml` formulas, renderer overrides and salt:// behavior before changing the default |
 | Z09 | Structured event and audit schema | 4 | 2 | 2.00 | Z04,Z05 | Versioned events with severity, actor, target, correlation, outcome; redaction and authorization tested |
 | Z35 | Thin CLI/API provider adapter reference | 4 | 2 | 2.00 | Z11,Z12,Z16 | Demonstrate a small real CLI or API wrapper, normalized results, read-only get/list, timeouts and failure handling, generic reconciliation and nonmutating dry run; no domain reimplementation |
 | Z10 | Compatibility comparison suite | 5 | 3 | 1.67 | Z04,Z05 | Independent equivalent Debian fixtures compare normalized results, final state, requisites and failures |
-| Z11 | CRUD+List resource contract | 5 | 3 | 1.67 | Z07,Z10 | Typed create/get/update/delete/list, stable resource ID, normalized output, explicit errors, missing-resource and unsupported-operation semantics, dry-run contract |
+| Z11 | CRUD+List resource contract | 5 | 3 | 1.67 | Z16,Z10 | Typed create/get/update/delete/list, stable resource ID, normalized output, explicit errors, missing-resource and unsupported-operation semantics, dry-run contract |
 | Z12 | Generic reconciliation | 5 | 3 | 1.67 | Z11 | present/absent/describe; no mutation during dry run; idempotence and failure propagation |
 | Z13 | Agent notification adapter | 3 | 2 | 1.50 | Z09 | Hermes/OpenClaw receives critical events, deduplicates alerts, reports evidence without mutation |
 | Z14 | OS-specific grain packages | 4 | 3 | 1.33 | Z07,Z10 | grain-linux/grain-deb derived from authorized Idem work; platform selection and legacy grain parity |
 | Z33 | Publish separate salt-compat package | 4 | 3 | 1.33 | Z15,Z03,Z05 | Independently installable legacy extensions, pinned and loader-discoverable; no duplicate provider code in core; legacy formulas work without installed upstream Salt |
-| Z16 | Make POP the native core engine | 5 | 4 | 1.25 | Z07,Z10,Z11,Z34 | Integrate simplified hub, discovery and contracts into the core; retire temporary ext/pop boundary; isolate legacy dunders; concurrency isolation tested |
+| Z38 | Minimize POP backend | 5 | 3 | 1.67 | Z07,Z00,Z34 | Retain only required hub, discovery, dispatch, contracts and context; remove unrelated POP subsystems and blocking loop bridges; pure-Python baseline and passing loader probes |
+| Z16 | Replace Salt loader with native POP backend | 5 | 4 | 1.25 | Z38,Z10 | One authoritative plugin registry, deterministic virtual provider/alias/refresh semantics, scoped legacy adapter and existing Debian gate; retire temporary ext/pop boundary and redundant loader |
+| Z39 | Migrate native code to async hub plugins | 5 | 4 | 1.25 | Z16 | Singular canonical namespaces, async hub-first plugin functions, controlled hub.lib access, explicit scoped invocation context; no injected runtime dunders or cross-plugin imports in migrated native code; legacy compatibility isolated |
 | Z17 | Async master/minion runtime | 5 | 4 | 1.25 | Z10,Z16 | Native asyncio, uvloop where supported; authenticated request/reply, cancellation, bounded concurrency and reconnect tests |
 | Z18 | Async event delivery | 5 | 4 | 1.25 | Z09,Z17 | Authorized subscriptions, backpressure, delivery semantics, replay and slow-consumer tests; transport decision documented |
 | Z20 | Secure dynamic extension provisioning | 4 | 4 | 1.00 | Z14,Z16,Z17 | Select platform-specific dependencies, pin/verify artifacts, isolate environments, support rollback |
@@ -69,9 +71,21 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 
 - Reduction: Z34 passes before modernization; one Debian master/minion integration suite, no upstream matrix.
 - Foundation: Z03, Z05, Z10 and Z33 establish reproducible install, CLI, compatibility and external package boundaries.
-- Core: resource contracts, generic states, POP integration, compatibility and async runtime certified.
+- Core: resource contracts, generic states, POP integration (Z38/Z16/Z39), compatibility and async runtime certified.
 - Operations: event/audit interfaces, provisioning, inventory, migration and rollback verified.
 - First release: Z26 passes; maintainer authorizes production use. Dashboard, autonomous maintenance and language experiments do not block the first release unless the maintainer changes scope.
+
+## Native POP migration sequence
+
+The imported POP implementation is a starting point, not a framework to retain wholesale. See the native POP backend section of AGENTS.md for canonical singular namespaces and async hub-first functions.
+
+1. Z07: compare the actual Salt loader and pns implementation. Map discovery, precedence, virtual names, aliases, raw loading, reload, resource overlays, scoped contexts, legacy sync/template callers and failure behavior. Build executable differential probes before deleting code.
+2. Z38: after reduction/provenance gates, minimize POP itself, including its duplicated general-purpose CLI, configuration, rendering, logging, shell, scaffolding and build machinery where not required. Replace blocking lazy-load/event-loop bridges with explicit async initialization and deterministic dispatch.
+3. Z16: incrementally replace the Salt loader with the minimized backend. Preserve existing extensions through a narrow compatibility adapter, not two permanent plugin registries.
+4. Z39: move engine and native plugin functions to async hub-first signatures, internal plugins and controlled library references. Eliminate injected runtime globals from native code and map invocation data onto scoped context. Coordinate daemon/transport conversion with Z17, preserving synchronous Python protocol and library boundaries where necessary.
+5. Z11/Z12: implement CRUD+List and generic reconciliation on the native backend.
+
+Z07 evaluation is independent of packaging modernization and can start while Z34 review is pending. Z00 remains a prerequisite to modifying and integrating imported POP for distribution; Z34 remains the implementation gate. Z03/Z05/Z10 establish the reproducible installation and differential harness needed for cutover. Keep the Debian-only CI policy and do not claim whole-lab or cross-platform parity.
 
 ## Provider design
 
