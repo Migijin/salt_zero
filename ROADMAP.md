@@ -49,7 +49,7 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 | Z11 | CRUD+List resource contract | 5 | 3 | 1.67 | Z16,Z10 | Typed create/get/update/delete/list, stable resource ID, normalized output, explicit errors, missing-resource and unsupported-operation semantics, dry-run contract |
 | Z12 | Generic reconciliation | 5 | 3 | 1.67 | Z11 | present/absent/describe; no mutation during dry run; idempotence and failure propagation |
 | Z13 | Agent notification adapter | 3 | 2 | 1.50 | Z09 | Hermes/OpenClaw receives critical events, deduplicates alerts, reports evidence without mutation |
-| Z14 | OS-specific grain packages | 4 | 3 | 1.33 | Z07,Z10 | grain-linux/grain-deb derived from authorized Idem work; platform selection and legacy grain parity |
+| Z14 | Bundled platform-specific grain plugins | 4 | 3 | 1.33 | Z16,Z39,Z40 | One built-in grain subsystem with separate universal/POSIX/Linux/Debian/Darwin/Windows directories; async collectors, deterministic platform composition and dependency resolution; scoped hub.GRAIN snapshots, audited key allowlist and integration parity; no separate platform distributions |
 | Z33 | Publish separate salt-compat package | 4 | 3 | 1.33 | Z15,Z03,Z05 | Independently installable legacy extensions, pinned and loader-discoverable; no duplicate provider code in core; legacy formulas work without installed upstream Salt |
 | Z38 | Minimize POP backend | 5 | 3 | 1.67 | Z07,Z00,Z34,Z40 | Retain only required hub, discovery, dispatch, contracts and context; remove unrelated POP subsystems and blocking loop bridges; pure-Python baseline and passing loader probes |
 | Z16 | Replace Salt loader with native POP backend | 5 | 4 | 1.25 | Z38,Z10,Z40 | One authoritative plugin registry, deterministic virtual provider/alias/refresh semantics, scoped legacy adapter and existing Debian gate; retire temporary ext/pop boundary and redundant loader |
@@ -93,6 +93,14 @@ The imported POP implementation is a starting point, not a framework to retain w
 5. Z11/Z12: implement CRUD+List and generic reconciliation on the native backend.
 
 Z07 evaluation is independent of packaging modernization and can start while Z34 review is pending. Z00 remains a prerequisite to modifying and integrating imported POP for distribution; Z34 and Z40 remain implementation gates. The infrastructure-derived suite is mandatory before POP minimization or runtime migration; Z10 later extends differential validation for the independent Zalt package and CLI. Z03/Z05/Z10 establish the reproducible installation and differential harness needed for cutover. Keep the Debian-only CI policy and do not claim whole-lab or cross-platform parity.
+
+## Grain architecture (Z14)
+
+Use the historical [grainsv2](https://pypi.org/project/grainsv2/), [grains-universal](https://pypi.org/project/grains-universal/), [idem-linux](https://pypi.org/project/idem-linux/), [idem-windows](https://pypi.org/project/idem-windows/) and [idem-darwin](https://pypi.org/project/idem-darwin/) implementations as references. Inspect the maintainer's local reference checkouts and verify revisions, licenses and provenance before source reuse. Reuse only relevant grain behavior, not complete Idem packages.
+
+Bundle platform collectors in separate directories within the Salt Zero distribution, such as grain/universal, grain/posix, grain/linux, grain/deb, grain/darwin and grain/windows. The precise module layout follows the audit. Universal and applicable platform layers compose into one hub.grain namespace; collected data resides in scoped hub.GRAIN snapshots. Share generic behavior rather than duplicating it. Avoid platform checks scattered through individual collectors. Support only the established native platforms and audited grain keys. Preserve resource grain isolation and required legacy types and values. Independent collectors may run concurrently; dependencies, overrides and errors must resolve deterministically without unbounded waiting.
+
+This is a later native migration task, not a change to the ongoing Z40 integration work.
 
 ## Provider design
 
