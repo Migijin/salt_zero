@@ -156,6 +156,8 @@ def start_daemons(root, children, extensions, states, pillar, user):
         if role == "master":
             opts.update(
                 file_roots={"base": [str(states)]},
+                # New SLS and module names are published between jobs.
+                fileserver_list_cache_time=0,
                 pillar_roots={"base": [str(pillar)]},
                 auto_accept=False,
             )
