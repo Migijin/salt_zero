@@ -167,3 +167,12 @@ as detailed in the ledger. No POP or loader migration is included.
 [Hosted Debian comparison at 6dfd7431bf](https://github.com/Migijin/salt_zero/actions/runs/50145805152)
 passed all 24 observation groups. The ledger records the separate Salt
 3008.6 resource API divergence and cache timing limitation.
+
+### Pytest checkpoint
+
+Z40 now uses the [pytest subsystem tests](tests/integration/) in the same
+Debian container. Selected differential cases run against the pinned Salt
+interpreter before the candidate. Test-scoped comparisons preserve both
+observations previously named `apply`. The [coverage ledger](docs/integration-coverage.md)
+records the private replay procedure, selection commands and remaining gaps.
+This test refactor leaves Z40 open and does not authorize migration.

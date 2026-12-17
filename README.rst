@@ -20,6 +20,13 @@ From a clean checkout with Docker installed::
     docker build --build-context reference="$scratch" -f tests/Dockerfile -t reduced-salt .
     docker run --rm --network none --init reduced-salt
 
+The image runs pytest. Select a subsystem, a single test or a marker with
+standard pytest arguments::
+
+    docker run --rm --network none --init reduced-salt integration/test_auth.py
+    docker run --rm --network none --init reduced-salt 'integration/test_highstate.py::test_compilation[low]'
+    docker run --rm --network none --init reduced-salt -m differential
+
 The test uses synthetic data and isolated keys. Never run it against a live
 master. Keep production configuration, keys and state trees outside the image.
 

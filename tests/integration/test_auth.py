@@ -38,8 +38,11 @@ def test_pam_accepts_only_matching_token(monkeypatch):
             {"auth.pam.service": "contract", "auth.pam.python": sys.executable},
             raising=False,
         )
-        assert salt.auth.pam.auth("nobody", token)
-        assert not salt.auth.pam.auth("nobody", token + "wrong")
+        # Keep credential arguments out of pytest's assertion diagnostics.
+        accepted = salt.auth.pam.auth("nobody", token)
+        wrong_accepted = salt.auth.pam.auth("nobody", token + "wrong")
+        assert accepted
+        assert not wrong_accepted
     finally:
         path.unlink()
 
@@ -56,7 +59,10 @@ def test_expired_token_is_removed(options):
         token = secrets.token_hex(32)
         record = {"eauth": "pam", "name": "fixture", "expire": time.time() + 60}
         auth.cache.store("tokens", token, record, expires=60)
-        assert auth.authenticate_token({"token": token}) == record
+        valid = auth.authenticate_token({"token": token})
+        assert valid == record
         auth.cache.store("tokens", token, {**record, "expire": 1})
-        assert not auth.authenticate_token({"token": token})
-        assert token not in auth.list_tokens()
+        expired = auth.authenticate_token({"token": token})
+        retained = token in auth.list_tokens()
+        assert not expired
+        assert not retained
