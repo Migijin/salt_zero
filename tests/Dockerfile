@@ -11,9 +11,11 @@ RUN python -m pip install . && python -m pip check
 RUN python -m pip install --target /refdeps xxhash distro importlib-metadata \
     more-itertools immutables 'setuptools<81' opentelemetry-api
 COPY --from=reference /salt /reference/salt
-COPY tests/*.py tests/verify /work/
+RUN python -m pip install -r requirements/pytest.txt && python -m pip check
+COPY tests /work
 RUN printf '%s\n' 'auth required pam_exec.so expose_authtok /work/verify' \
     'account required pam_permit.so' > /etc/pam.d/contract
-WORKDIR /tmp
+WORKDIR /work
+ENV PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 USER nobody
-CMD ["python", "-u", "/work/compare.py"]
+ENTRYPOINT ["python", "-m", "pytest"]
