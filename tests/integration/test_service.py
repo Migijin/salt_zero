@@ -1,14 +1,16 @@
 import pytest
 
+import salt.config
+import salt.loader
+
+pytestmark = pytest.mark.differential
+
 
 @pytest.fixture(scope="module")
 def transitions(tmp_path_factory):
+    """Record the real service state lifecycle against an in-memory init backend."""
     root = tmp_path_factory.mktemp("init")
-    observations = {}
-    """Exercise stock service states without an init system or a host bus."""
-    import salt.config
-    import salt.loader
-
+    steps = {}
     opts = salt.config.minion_config(str(root / "unused-config"))
     opts.update(root_dir=str(root), cachedir=str(root), grains={"os": "Debian"})
     status = {"running": False, "enabled": False}
@@ -45,26 +47,23 @@ def transitions(tmp_path_factory):
             )
             before = len(events)
             ret = states["service." + action]("fixture", enable=desired)
-            assert ret["result"] is (None if dry else True), ret
-            assert len(events) - before == (2 if phase == "apply" else 0), (events, ret)
-            assert set(status.values()) == {not desired if dry else desired}
-            observations[f"{action} {phase}"] = [ret["result"], ret["changes"]]
-    observations["service effects"] = events
-    return observations
+            steps[action, phase] = ret, len(events) - before, status.copy()
+    return steps, events
 
 
-@pytest.mark.differential
-@pytest.mark.parametrize(
-    "step",
-    [
-        "running preview",
-        "running apply",
-        "running repeat",
-        "dead preview",
-        "dead apply",
-        "dead repeat",
-        "service effects",
-    ],
-)
-def test_service_lifecycle(step, transitions, compare):
-    compare({step: transitions[step]})
+@pytest.mark.parametrize("action", ["running", "dead"])
+@pytest.mark.parametrize("phase", ["preview", "apply", "repeat"])
+def test_service_lifecycle(action, phase, transitions, compare):
+    steps, _ = transitions
+    ret, calls, status = steps[action, phase]
+    dry = phase == "preview"
+    desired = action == "running"
+    assert ret["result"] is (None if dry else True), ret
+    assert calls == (2 if phase == "apply" else 0), ret
+    assert set(status.values()) == {not desired if dry else desired}
+    compare({f"{action} {phase}": [ret["result"], ret["changes"]]})
+
+
+def test_service_effect_order(transitions, compare):
+    _, events = transitions
+    compare({"service effects": events})

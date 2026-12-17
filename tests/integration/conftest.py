@@ -8,11 +8,13 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 import yaml
 
+import salt._logging
 import salt.client
 import salt.config
 import salt.key
@@ -32,6 +34,9 @@ def baseline(request, tmp_path_factory, reference):
         or {n for _, n in socket.if_nameindex()} != {"lo"}
     ):
         pytest.exit("Use the unprivileged offline Debian test image", returncode=2)
+    # Pytest now owns the logging handlers. Salt's import-time stream would
+    # otherwise flush at interpreter exit after pytest closed its capture file.
+    salt._logging.shutdown_temp_handler()
     if reference:
         assert Path(salt.__file__).is_relative_to("/reference")
         return Path(os.environ["Z40_BASELINE"])
@@ -194,16 +199,23 @@ def children():
     try:
         yield processes
     finally:
+        # Minion keepalive forwards TERM. Signalling its whole group here
+        # would schedule two shutdowns while the minion drains job returns.
+        # Keep the master running until both supervisors have exited.
+        timed_out = []
         for child in reversed(processes):
-            if child.poll() is None:
-                os.killpg(child.pid, signal.SIGTERM)
-        for child in processes:
+            child.terminate()
             try:
                 child.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
-                raise
+                timed_out.append(child.pid)
+            finally:
+                # Also cover orphan workers if a supervisor exited early.
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGTERM)
+        assert not timed_out, f"daemon shutdown timed out: {timed_out}"
 
 
 @pytest.fixture(scope="session")
