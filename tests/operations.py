@@ -9,10 +9,11 @@ def operations(root, states, call, observations):
     area = root / "area"
     (states / "operations.sls").write_text(
         """
-{% set key = 'pillar.' ~ 'get' %}
-{% set marker = salt[key]('marker', 'missing') %}
+{% set query_map = {'C': 'config.get', 'G': 'grains.get', 'I': 'pillar.get'} %}
+{% set query = namespace(query_method=query_map['I']) %}
+{% set marker = salt[query.query_method]('marker', 'missing') %}
 {% set platform = salt['grains.filter_by']({'Debian': 'deb'}, grain='os_family') %}
-{% if platform == 'deb' and marker != 'missing' %}
+{% if platform == 'deb' and marker != 'missing' and salt[query_map['G']]('os') == 'Debian' and salt[query_map['C']]('id') == 'one' %}
 directory:
   file.directory:
     - name: ROOT

@@ -378,7 +378,7 @@ def check_access(options):
     with path.open("x") as stream:
         stream.write(token)
     try:
-        with patch.object(
+        with patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)), patch.object(
             salt.auth.pam,
             "__opts__",
             {"auth.pam.service": "contract", "auth.pam.python": sys.executable},
