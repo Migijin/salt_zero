@@ -1,3 +1,4 @@
+import logging
 import os
 import pickle
 import pwd
@@ -20,6 +21,7 @@ import salt.utils.mount
 import salt.utils.pkg.deb
 import yaml
 
+import salt._logging
 import salt.acl
 import salt.auth
 import salt.client
@@ -30,9 +32,11 @@ import salt.loader.context
 import salt.minion
 import salt.pillar
 import salt.runners.winrepo
+import salt.utils.cache
 import salt.utils.dateutils
 import salt.utils.extmods
 import salt.utils.minions
+import salt.utils.msgpack
 import salt.utils.platform
 from salt.utils.optsdict import OptsDict
 
@@ -201,6 +205,20 @@ blocked:
     ):
         assert not hasattr(module, "__path__")
         assert pickle.loads(pickle.dumps(cls)) is cls
+    record = salt._logging.SaltLogRecord(
+        "fixture", logging.INFO, __file__, 1, "value %s", ("ok",), None
+    )
+    assert pickle.loads(pickle.dumps(record)).getMessage() == "value ok"
+
+    assert salt.utils.cache.load_presence(root) == set()
+    (root / "presence-data").write_bytes(salt.utils.msgpack.dumps({"present": ["one"]}))
+    assert salt.utils.cache.load_presence(root) == {"one"}
+    with patch("salt.utils.cache.time.time", return_value=1):
+        salt.utils.cache.save_presence(root, {"one"})
+    assert salt.utils.cache.load_presence(root) == set()
+    salt.utils.cache.save_presence(root, {"two"})
+    assert salt.utils.cache.load_presence(root) == {"two"}
+
     parent = OptsDict.from_dict({"grains": {"os": "Debian"}}, False, "parent")
     child = OptsDict.from_parent(parent)
     child["grains"]["os"] = "Ubuntu"

@@ -317,15 +317,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         # Load the presence data from the cache on disk so a Maintenance process
         # restart does not cause spurious "new" presence events for already-connected
         # minions.
-        presence_cache = salt.utils.cache.CacheFactory.factory(
-            "disk",
-            3600,
-            minion_cache_path=os.path.join(self.opts["cachedir"], "presence-data"),
-        )
-        try:
-            old_present = set(presence_cache["present"])
-        except KeyError:
-            old_present = set()
+        old_present = salt.utils.cache.load_presence(self.opts["cachedir"])
         while time.time() - start < self.restart_interval:
             log.trace("Running maintenance routines")
             if not last or (now - last) >= self.loop_interval:
@@ -462,12 +454,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
             old_present.update(present)
             # Persist the presence list so a Maintenance restart can seed
             # old_present without triggering spurious "new" events.
-            presence_cache = salt.utils.cache.CacheFactory.factory(
-                "disk",
-                3600,
-                minion_cache_path=os.path.join(self.opts["cachedir"], "presence-data"),
-            )
-            presence_cache["present"] = list(present)
+            salt.utils.cache.save_presence(self.opts["cachedir"], present)
 
     def handle_batch_jobs(self):
         """
