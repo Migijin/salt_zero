@@ -11,6 +11,7 @@ from pathlib import Path
 
 # Digests cover the reviewed AST slices including defaults and decorators.
 REVIEWED = {
+    "mount": "3fd83b421783e6ba27c2ed2b97f7ab690a1306326f04a328f80444eab60871b9",
     "docker": "1156903609bbbac085886d43398a07f4c170b97ad820bd839e86495ba4deceaf",
     "policy": "c90c691fc3df180dde2716b0a388556b2f4d116a60f82d4c0f7a80c537acc9b7",
     "client": "12d6e546a71f63b4c5e6596f1255e123c82172b63bcb860b620f849163788f3d",
@@ -51,16 +52,29 @@ def extract():
         if not any(
             marker in data
             for marker in (
+                b"def client_usable(",
                 b"def dns_managed(",
                 b"def serve_managed(",
                 b"def filter_names(",
             )
         ):
             continue
+        selected = (
+            {
+                "__virtual__",
+                "_ret",
+                "_run",
+                "_moosefs_mount",
+                "_mountinfo_unescape",
+                "client_usable",
+            }
+            if b"def client_usable(" in data
+            else names
+        )
         functions = [
             node
             for node in ast.parse(data).body
-            if isinstance(node, ast.FunctionDef) and node.name in names
+            if isinstance(node, ast.FunctionDef) and node.name in selected
         ]
         source = ast.unparse(ast.Module(body=functions, type_ignores=[]))
         for kind, digest in REVIEWED.items():
@@ -127,6 +141,28 @@ def state_replay(root, sources, opts):
         print(kind, "state dispatch and simulated API effects passed")
 
 
+def mount_replay(root, source, opts, funcs):
+    import salt.loader
+
+    states = root / "mount" / "states"
+    states.mkdir(parents=True)
+    (states / "moosefs.py").write_text("import os\nimport re\n" + source)
+    table = root / "mountinfo"
+    table.write_text("")
+    for dry in (True, False):
+        config = dict(opts, test=dry, extension_modules=str(states.parent))
+        loaded = salt.loader.states(
+            config, funcs, {}, {}, loaded_base_name=f"contract.fs{dry}"
+        )
+        check = loaded["moosefs.client_usable"]
+        absent = check(str(root), mountinfo=str(table))
+        assert absent["result"] is (None if dry else False)
+    table.write_text(f"1 0 0:1 / {root} rw - fuse.moosefs mfs#fixture rw\n")
+    response = check(str(root), mountinfo=str(table))
+    assert response["result"] is True and not response["changes"], response
+    print("synthetic mount table and real bounded stat passed")
+
+
 def replay():
     if (
         not __debug__
@@ -166,6 +202,7 @@ def replay():
         )
         assert names == ["app1", "app2"], names
         assert (root / "docker.calls").read_text().splitlines() == ["info"]
+        mount_replay(root, sources["mount"], opts, funcs)
         state_replay(root, sources, opts)
         print(salt.__file__, "reviewed provider selection and filtering passed")
 
