@@ -20,7 +20,7 @@ import salt.states.pkg
 import salt.utils.mount
 import salt.utils.pkg.deb
 import yaml
-from operations import operations
+from operations import operations, service_contract
 
 import salt.auth
 import salt.auth.pam
@@ -78,6 +78,7 @@ def exercise(root: Path, children: list) -> None:
     assert Path(salt.__file__).is_relative_to("/reference") == reference
     print("runtime", os.environ["CONTRACT_RUNTIME"], salt.__file__)
     observations = {}
+    service_contract(root, observations)
     if not reference:
         candidate_checks(root)
     user = pwd.getpwuid(os.getuid()).pw_name
