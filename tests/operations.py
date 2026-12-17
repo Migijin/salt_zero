@@ -79,3 +79,45 @@ unassigned:
         assert effect == {"selected": "synthetic", "platform": "deb"}
         observations["effect"] = effect
     print("conditional rendering, filesystem and command effects passed")
+
+    old = area / "stale"
+    old.write_text("obsolete")
+    settings = area / "settings"
+    settings.write_text("enabled=no\n")
+    (states / "update.sls").write_text(
+        """
+configured:
+  file.exists:
+    - name: ROOT/settings
+edit:
+  file.replace:
+    - name: ROOT/settings
+    - pattern: '^enabled=no'
+    - repl: 'enabled=yes'
+    - backup: False
+    - require:
+      - file: configured
+cleanup:
+  file.absent:
+    - name: ROOT/stale
+    - onchanges:
+      - file: edit
+""".replace("ROOT", str(area))
+    )
+    for phase in ("preview", "apply", "repeat"):
+        dry = phase == "preview"
+        result = call("one", "state.sls", "update", test=dry)["one"]
+        assert len(result) == 3, result
+        items = {item["__id__"]: item for item in result.values()}
+        assert items["configured"]["result"] is True
+        for name in ("edit", "cleanup"):
+            assert items[name]["result"] is (None if dry else True), result
+            if not dry:
+                assert bool(items[name]["changes"]) == (phase == "apply"), result
+        assert settings.read_text() == ("enabled=no\n" if dry else "enabled=yes\n")
+        assert old.exists() == dry
+        observations["update " + phase] = [
+            [name, item["result"], bool(item["changes"]), item["__run_num__"]]
+            for name, item in sorted(items.items())
+        ]
+    print("guarded file replacement and removal passed")

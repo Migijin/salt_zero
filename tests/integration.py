@@ -123,9 +123,21 @@ blocked:
     )
     synced = states / "_modules"
     synced.mkdir()
+    master = start_daemons(root, children, extensions, states, pillar, user)
+    options = salt.config.master_config(str(master / "master"))
+    check_runtime(root, reference, options, observations)
+    remote_checks(
+        root, reference, options, observations, children, synced, states, user
+    )
+
+
+def stage_probe(synced):
     (synced / "probe.py").write_text(
         'def lookup(): return [__grains__["id"], __salt__["sample_alias.read"](), 1]\n'
     )
+
+
+def start_daemons(root, children, extensions, states, pillar, user):
     master = root / "master"
     for name in ("master", "one", "two"):
         role = "master" if name == "master" else "minion"
@@ -176,8 +188,10 @@ blocked:
         children.append(subprocess.Popen(cmd, start_new_session=True))
         if role == "master":
             time.sleep(3)
-    config = str(master / "master")
-    options = salt.config.master_config(config)
+    return master
+
+
+def check_runtime(root, reference, options, observations):
     from salt.utils.resource_registry import get_registry
 
     check_access(options)
@@ -210,11 +224,14 @@ blocked:
                 raise AssertionError((kernel, distro, role))
 
     context = salt.loader.context.resource_ctxvar
-    fixture = SimpleNamespace(
-        resource_funcs={
-            "vm.grains": lambda: {"id": context.get()["id"], "os": "FreeBSD"}
-        }
+    plugins = root / "plugins"
+    vm = plugins / "resources" / "vm"
+    vm.mkdir(parents=True)
+    (vm / "__init__.py").write_text(
+        'def grains(): return {"id": __resource__["id"], "os": "FreeBSD"}\n'
     )
+    plugin_opts = {**options, "extension_modules": str(plugins)}
+    fixture = SimpleNamespace(resource_funcs=salt.loader.resource(plugin_opts))
     assert salt.minion.Minion._collect_resource_grains(fixture, {"vm": ["a", "b"]}) == {
         "vm:a": {"id": "a", "os": "FreeBSD"},
         "vm:b": {"id": "b", "os": "FreeBSD"},
@@ -249,6 +266,12 @@ blocked:
         assert "compat" in Path(salt.utils.mount.__file__).parts
     raw = salt.loader.raw_mod(options, "pkg_resource", None)
     assert callable(raw["pkg_resource.parse_targets"])
+
+
+def remote_checks(
+    root, reference, options, observations, children, synced, states, user
+):
+    target = root / "output"
     keys = salt.key.Key(options)
     for _ in range(90):
         if (Path(options["cachedir"]) / f".{user}_key").exists():
@@ -282,6 +305,13 @@ blocked:
         keys.accept(match="two")
         wait_for(lambda: call("two", "test.ping") == {"two": True})
         print("authentication passed")
+        assert client.cmd(
+            "G@os:Debian and one", "test.ping", tgt_type="compound", timeout=30
+        ) == {"one": True}
+        identity = call("one", "user.info", user)["one"]
+        assert identity["uid"] == os.getuid()
+        assert call("one", "user.primary_group", user) == {"one": "nogroup"}
+        observations["account"] = [identity["uid"], identity["gid"]]
         wait_for(lambda: (root / "one" / "ran").exists())
         assert call("one", "mine.update") == {"one": True}
         wait_for(
@@ -357,6 +387,7 @@ blocked:
         )
         assert "requisite" in str(result).lower() and not (root / "forbidden").exists()
         observations["failure"] = semantic(result)
+        assert not (root / "forbidden").exists()
         print("highstate, ordering, dry run, idempotence and failure passed")
         extensions_contract(options, call, wait_for, synced, observations)
         operations(root, states, call, observations)
@@ -376,6 +407,7 @@ def check_access(options):
     token = secrets.token_hex()
     path = Path("/tmp/contract-token")
     with path.open("x") as stream:
+        os.fchmod(stream.fileno(), 0o600)
         stream.write(token)
     try:
         with patch.dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)), patch.object(
@@ -395,7 +427,12 @@ def check_access(options):
 
 
 def extensions_contract(options, call, wait_for, synced, observations):
-    assert call("*", "saltutil.sync_modules", refresh=True)
+    stage_probe(synced)
+    synced_modules = call("*", "saltutil.sync_modules", refresh=True)
+    assert set(synced_modules) == {"one", "two"}, synced_modules
+    assert all("modules.probe" in modules for modules in synced_modules.values()), (
+        synced_modules
+    )
     wait_for(lambda: call("one", "probe.lookup") == {"one": ["one", "Debian", 1]})
 
     def lookup(name):
