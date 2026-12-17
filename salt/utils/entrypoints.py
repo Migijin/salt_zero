@@ -1,11 +1,8 @@
 import functools
-import logging
 import time
 import types
 
 import importlib.metadata as importlib_metadata
-
-log = logging.getLogger(__name__)
 
 
 def timed_lru_cache(timeout_seconds, *, maxsize=256, typed=False):
@@ -35,25 +32,12 @@ def timed_lru_cache(timeout_seconds, *, maxsize=256, typed=False):
 
 @timed_lru_cache(timeout_seconds=0.5)
 def iter_entry_points(group, name=None):
-    entry_points_listing = []
-    entry_points = importlib_metadata.entry_points()
-
-    try:
-        for entry_point in entry_points.select(group=group):
-            if name is not None and entry_point.name != name:
-                continue
-            entry_points_listing.append(entry_point)
-    except AttributeError:
-        # importlib-metadata<5.0.0
-        for entry_point_group, entry_points_list in entry_points.items():
-            if entry_point_group != group:
-                continue
-            for entry_point in entry_points_list:
-                if name is not None and entry_point.name != name:
-                    continue
-                entry_points_listing.append(entry_point)
-
-    return entry_points_listing
+    entries = importlib_metadata.entry_points()
+    if hasattr(entries, "select"):
+        group_entries = entries.select(group=group)
+    else:  # Python 3.8 and 3.9
+        group_entries = entries.get(group, ())
+    return [ep for ep in group_entries if name is None or ep.name == name]
 
 
 def name_and_version_from_entry_point(entry_point):

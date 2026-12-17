@@ -680,6 +680,17 @@ class ReqServerChannel:
             self.ckminions = None
 
 
+def _pool_transport_opts(opts):
+    """Preserve pool selection without mutating options or copying shared secrets."""
+    ttype = opts.get("transport", "zeromq")
+    if ttype not in salt.transport.TRANSPORTS:
+        raise ValueError(f"Unsupported transport type: {ttype}")
+    if "transport" not in opts:
+        # Common factories also consult pillar; pool routing historically did not.
+        return dict(opts, transport=ttype)
+    return opts
+
+
 class PoolRoutingChannel:
     """
     Request channel that routes incoming messages to per-pool worker processes
@@ -886,7 +897,6 @@ class PoolRoutingChannel:
         """
         import salt.master
         import salt.transport.base
-        from salt.utils.channel import create_server_transport
 
         # Pass secrets if not present (critical for decryption in routing)
         if "secrets" not in kwargs:
@@ -928,7 +938,9 @@ class PoolRoutingChannel:
 
             # Create RequestServer for this pool using transport factory
             try:
-                pool_transport = create_server_transport(pool_opts)
+                pool_transport = salt.transport.request_server(
+                    _pool_transport_opts(pool_opts)
+                )
                 # We wrap it in a minimal ReqServerChannel for compatibility
                 pool_server = ReqServerChannel(pool_opts, pool_transport)
                 pool_server.pre_fork(process_manager, *args, **kwargs)
@@ -1006,7 +1018,6 @@ class PoolRoutingChannel:
                 return
 
         import salt.master
-        from salt.utils.channel import create_request_client
 
         self.io_loop = io_loop
         client_loop = salt.utils.asynchronous.aioloop(io_loop)
@@ -1076,7 +1087,11 @@ class PoolRoutingChannel:
                     per_opts = pool_opts.copy()
                     per_opts["master_uri"] = per_worker_uris[idx]
                     # Use our dedicated request client factory for routing
-                    clients.append(create_request_client(per_opts, client_loop))
+                    clients.append(
+                        salt.transport.request_client(
+                            _pool_transport_opts(per_opts), io_loop=client_loop
+                        )
+                    )
                 self.pool_clients[pool_name] = clients
                 self.pool_client_next[pool_name] = 0
                 log.info(
