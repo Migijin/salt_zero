@@ -1,3 +1,4 @@
+import json
 import os
 import pwd
 import secrets
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,8 +20,10 @@ import salt.states.pkg
 import salt.utils.mount
 import salt.utils.pkg.deb
 import yaml
+from operations import operations
 
 import salt.auth
+import salt.auth.pam
 import salt.client
 import salt.config
 import salt.key
@@ -33,7 +37,7 @@ import salt.utils.minions
 import salt.utils.platform
 
 
-def exercise(root: Path, children: list) -> None:
+def candidate_checks(root):
     assert salt.utils.dateutils.strftime("2002/12/25") == "2002-12-25"
     assert salt.utils.dateutils.strftime("2025-12-31T15:01:02") == "2025-12-31"
     assert salt.utils.dateutils.date_cast("1040814000").timestamp() == 1040814000
@@ -67,6 +71,15 @@ def exercise(root: Path, children: list) -> None:
         )
     with patch("salt.utils.path.which", return_value=None):
         assert salt.modules.kmod._get_modules_conf() == "/etc/modules"
+
+
+def exercise(root: Path, children: list) -> None:
+    reference = os.environ["CONTRACT_RUNTIME"] == "reference"
+    assert Path(salt.__file__).is_relative_to("/reference") == reference
+    print("runtime", os.environ["CONTRACT_RUNTIME"], salt.__file__)
+    observations = {}
+    if not reference:
+        candidate_checks(root)
     user = pwd.getpwuid(os.getuid()).pw_name
     states = root / "states"
     pillar = root / "pillar"
@@ -107,6 +120,11 @@ blocked:
         '__func_alias__ = {"read_": "read"}\n'
         "def __virtual__(): return __virtualname__\n"
         'def read_(): return __salt__["grains.get"]("os_family")\n'
+    )
+    synced = states / "_modules"
+    synced.mkdir()
+    (synced / "probe.py").write_text(
+        'def lookup(): return [__grains__["id"], __salt__["sample_alias.read"](), 1]\n'
     )
     master = root / "master"
     for name in ("master", "one", "two"):
@@ -162,32 +180,34 @@ blocked:
     options = salt.config.master_config(config)
     from salt.utils.resource_registry import get_registry
 
-    with salt.auth.LoadAuth({**options, "external_auth": {"pam": {}}}) as auth:
-        token = secrets.token_hex(32)
-        record = {"eauth": "pam", "name": "fixture", "expire": time.time() + 60}
-        auth.cache.store("tokens", token, record, expires=60)
-        assert auth.authenticate_token({"token": token}) == record
-        auth.cache.store("tokens", token, {**record, "expire": 1})
-        assert not auth.authenticate_token({"token": token})
-        assert token not in auth.list_tokens()
+    check_access(options)
+    if not reference:
+        with salt.auth.LoadAuth({**options, "external_auth": {"pam": {}}}) as auth:
+            token = secrets.token_hex(32)
+            record = {"eauth": "pam", "name": "fixture", "expire": time.time() + 60}
+            auth.cache.store("tokens", token, record, expires=60)
+            assert auth.authenticate_token({"token": token}) == record
+            auth.cache.store("tokens", token, {**record, "expire": 1})
+            assert not auth.authenticate_token({"token": token})
+            assert token not in auth.list_tokens()
 
-    native = salt.utils.platform.native_os
-    assert native("Linux", "ubuntu", "master") == "Ubuntu"
-    assert native("Linux", "raspbian", "minion") == "Raspbian"
-    assert native("Darwin", "", "minion") == "MacOS"
-    assert native("Windows", "", "minion") == "Windows"
-    for kernel, distro, role in (
-        ("Linux", "fedora", "minion"),
-        ("Windows", "", "master"),
-        ("FreeBSD", "", "minion"),
-        ("Darwin", "", "master"),
-    ):
-        try:
-            native(kernel, distro, role)
-        except SystemExit as exc:
-            assert "Unsupported" in str(exc)
-        else:
-            raise AssertionError((kernel, distro, role))
+        native = salt.utils.platform.native_os
+        assert native("Linux", "ubuntu", "master") == "Ubuntu"
+        assert native("Linux", "raspbian", "minion") == "Raspbian"
+        assert native("Darwin", "", "minion") == "MacOS"
+        assert native("Windows", "", "minion") == "Windows"
+        for kernel, distro, role in (
+            ("Linux", "fedora", "minion"),
+            ("Windows", "", "master"),
+            ("FreeBSD", "", "minion"),
+            ("Darwin", "", "master"),
+        ):
+            try:
+                native(kernel, distro, role)
+            except SystemExit as exc:
+                assert "Unsupported" in str(exc)
+            else:
+                raise AssertionError((kernel, distro, role))
 
     context = salt.loader.context.resource_ctxvar
     fixture = SimpleNamespace(
@@ -207,19 +227,26 @@ blocked:
     get_registry(options).register_minion_chunk(
         "fixture", {"vm": ["a"]}, False, "vm", 0
     )
-    assert registry.get_resource_ids_by_type("vm") == ["a", "b"]
+    ids = registry.get_resource_ids_by_type("vm")
+    assert (sorted(ids) if reference else ids) == ["a", "b"], ids
+    observations["inventory"] = sorted(ids)
     assert registry.get_managing_minions_for_srn("vm", "a") == ["fixture"]
     matcher = salt.utils.minions.CkMinions(options)
     assert sorted(matcher.check_minions("T@vm", "compound")["minions"]) == ["a", "b"]
-    assert "compat" in Path(salt.utils.pkg.deb.__file__).parts
+    if not reference:
+        assert "compat" in Path(salt.utils.pkg.deb.__file__).parts
     assert callable(salt.runners.winrepo.update_git_repos)
-    assert registry.resolve_bare_resource_id("a") == [("disk", "a"), ("vm", "a")]
+    assert sorted(registry.resolve_bare_resource_id("a")) == [
+        ("disk", "a"),
+        ("vm", "a"),
+    ]
     registry.register_minion("fixture", {})
     assert not registry.has_srn("vm", "a")
     assert salt.modules.aptpkg.__virtualname__ == "pkg"
     assert callable(salt.states.pkg.installed)
     assert salt.grains.core.saltpath()["saltpath"] == salt.syspaths.INSTALL_DIR
-    assert "compat" in Path(salt.utils.mount.__file__).parts
+    if not reference:
+        assert "compat" in Path(salt.utils.mount.__file__).parts
     raw = salt.loader.raw_mod(options, "pkg_resource", None)
     assert callable(raw["pkg_resource.parse_targets"])
     keys = salt.key.Key(options)
@@ -285,13 +312,29 @@ blocked:
         )
         assert grains["num_cpus"] > 0 and isinstance(grains["cpu_flags"], list)
         assert "127.0.0.1" in grains["ipv4"] and grains["id"] == "one"
-        assert (
-            not {"disks", "gpus", "biosversion", "mem_total", "serialnumber"}
-            & grains.keys()
-        )
+        if not reference:
+            assert (
+                not {"disks", "gpus", "biosversion", "mem_total", "serialnumber"}
+                & grains.keys()
+            )
         assert call("one", "sample_alias.read") == {"one": "Debian"}
         assert call("one", "test.provider", "pkg") == {"one": "aptpkg"}
         print("pillar isolation, grains and compatibility providers passed")
+        observations["grains"] = {
+            k: grains[k]
+            for k in ("os", "os_family", "osarch", "kernel", "oscodename", "id")
+        }
+        observations["provider"] = call("one", "test.provider", "pkg")
+        observations["pillar"] = call(
+            "*", "pillar.get", "marker", "missing", unmask=True
+        )
+        observations["high"] = call("one", "state.show_sls", "example")["one"]
+        observations["low"] = call("one", "state.show_low_sls", "example")["one"]
+        assert set(observations["high"]) == {"installed", "copy"}, observations["high"]
+        assert {chunk["__id__"] for chunk in observations["low"]} == {
+            "installed",
+            "copy",
+        }
         applied = False
         for dry in (True, False, False):
             result = call("one", "state.highstate", test=dry)["one"]
@@ -306,13 +349,72 @@ blocked:
                     copy["result"] is True and target.read_text().strip() == "synthetic"
                 )
                 assert bool(copy["changes"]) == (not applied)
+            observations.setdefault("apply", []).append(semantic(result))
             applied = not dry
         result = call("one", "state.sls", "failure")["one"]
         assert len(result) == 2 and all(
             item["result"] is False for item in result.values()
         )
         assert "requisite" in str(result).lower() and not (root / "forbidden").exists()
+        observations["failure"] = semantic(result)
         print("highstate, ordering, dry run, idempotence and failure passed")
+        extensions_contract(options, call, wait_for, synced, observations)
+        operations(root, states, call, observations)
+        Path(os.environ["CONTRACT_OUTPUT"]).write_text(
+            json.dumps(observations, sort_keys=True).replace(str(root), "$ROOT")
+        )
+
+
+def semantic(result):
+    return [
+        [item["__id__"], item["name"], item["result"], bool(item["changes"])]
+        for item in sorted(result.values(), key=lambda item: item["__run_num__"])
+    ]
+
+
+def check_access(options):
+    token = secrets.token_hex()
+    path = Path("/tmp/contract-token")
+    with path.open("x") as stream:
+        stream.write(token)
+    try:
+        with patch.object(
+            salt.auth.pam,
+            "__opts__",
+            {"auth.pam.service": "contract", "auth.pam.python": sys.executable},
+            create=True,
+        ):
+            assert salt.auth.pam.auth("nobody", token)
+            assert not salt.auth.pam.auth("nobody", token + "wrong")
+    finally:
+        path.unlink()
+    matcher = salt.utils.minions.CkMinions(options)
+    assert matcher.auth_check(["test.ping"], "test.ping", [], "one")
+    assert not matcher.auth_check(["test.ping"], "cmd.run", ["true"], "one")
+    print("PAM and function ACL passed")
+
+
+def extensions_contract(options, call, wait_for, synced, observations):
+    assert call("*", "saltutil.sync_modules", refresh=True)
+    wait_for(lambda: call("one", "probe.lookup") == {"one": ["one", "Debian", 1]})
+
+    def lookup(name):
+        with salt.client.LocalClient(mopts=options.copy()) as client:
+            return client.cmd(name, "probe.lookup", timeout=30)
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lookup, ("one", "two")))
+    assert results == [{"one": ["one", "Debian", 1]}, {"two": ["two", "Debian", 1]}], (
+        results
+    )
+    observations["concurrent"] = results
+    (synced / "probe.py").write_text(
+        'def lookup(): return [__grains__["id"], __salt__["sample_alias.read"](), 22]\n'
+    )
+    assert call("one", "saltutil.sync_modules", refresh=True)
+    wait_for(lambda: lookup("one") == {"one": ["one", "Debian", 22]})
+    assert lookup("two") == results[1]
+    print("nested sync, concurrent dispatch and refresh isolation passed")
 
 
 if __name__ == "__main__":

@@ -10,5 +10,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: docker build -f tests/Dockerfile -t reduced-salt .
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: c9d3750e5afbbddb29365e0d9daefdb54601469f
+          path: .reference
+          sparse-checkout: salt
+      - run: docker build --build-context reference=.reference -f tests/Dockerfile -t reduced-salt .
       - run: docker run --rm --network none --init reduced-salt

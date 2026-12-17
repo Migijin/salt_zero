@@ -1,0 +1,3 @@
+#!/bin/sh
+# PAM passes a NUL-terminated token on stdin. The fixture is generated per run.
+test "$PAM_USER" = nobody && tr -d '\000' | cmp -s - /tmp/contract-token
