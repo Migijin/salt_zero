@@ -11,6 +11,7 @@ from pathlib import Path
 
 # Digests cover the reviewed AST slices including defaults and decorators.
 REVIEWED = {
+    "uv": "02dc3bc5fe75db7183bd14c3e62e755afbf69b31899027139f7d423ac1b962de",
     "mount": "3fd83b421783e6ba27c2ed2b97f7ab690a1306326f04a328f80444eab60871b9",
     "docker": "1156903609bbbac085886d43398a07f4c170b97ad820bd839e86495ba4deceaf",
     "policy": "c90c691fc3df180dde2716b0a388556b2f4d116a60f82d4c0f7a80c537acc9b7",
@@ -39,6 +40,7 @@ def extract():
         "serve_managed",
     }
     for path in [
+        Path("/srv/salt/_modules/uv_tool_pkg.py"),
         Path("/srv/salt/_modules/docker_container_pkg.py"),
         *Path("/srv/code").rglob("*.py"),
     ]:
@@ -52,6 +54,7 @@ def extract():
         if not any(
             marker in data
             for marker in (
+                b"def _install_targets(",
                 b"def client_usable(",
                 b"def dns_managed(",
                 b"def serve_managed(",
@@ -71,6 +74,14 @@ def extract():
             if b"def client_usable(" in data
             else names
         )
+        if path.name == "uv_tool_pkg.py":
+            selected = {
+                "__virtual__",
+                "_install_targets",
+                "install",
+                "version",
+                "list_pkgs",
+            }
         functions = [
             node
             for node in ast.parse(data).body
@@ -163,6 +174,34 @@ def mount_replay(root, source, opts, funcs):
     print("synthetic mount table and real bounded stat passed")
 
 
+def tool_replay(opts, funcs):
+    import salt.loader
+
+    assert funcs["uv_tool_pkg.version"]("example") == ""
+    for dry in (True, False):
+        loaded = salt.loader.states(
+            dict(opts, test=dry), funcs, {}, {}, loaded_base_name=f"contract.tool{dry}"
+        )
+        loaded.inject_globals = {"__low__": {"__id__": "install-tool"}}
+        ret = loaded["module.run"](
+            **{
+                "uv_tool_pkg.install": [
+                    {"name": "example"},
+                    {"version": "1.2"},
+                    {"python": "3.13"},
+                ]
+            }
+        )
+        assert ret["result"] is (None if dry else True), ret
+        assert funcs["uv_tool_pkg.version"]("example") == ("" if dry else "1.2")
+    assert funcs["uv_tool_pkg.install"]("example", version="1.2") == {}
+    assert funcs["uv_tool_pkg.version"]("example", "missing") == {
+        "example": "1.2",
+        "missing": "",
+    }
+    print("module.run, package parsing, simulated uv install and repeat passed")
+
+
 def replay():
     if (
         not __debug__
@@ -183,6 +222,22 @@ def replay():
         (modules / "docker_container_pkg.py").write_bytes(
             b'import fnmatch\n__virtualname__ = "docker_container_pkg"\n' + source
         )
+        (modules / "uv_tool_pkg.py").write_text(
+            """from salt.exceptions import CommandExecutionError
+__virtualname__ = "uv_tool_pkg"
+_inventory = {}
+def _resolve(user):
+    return {"user": "fixture"}, "uv"
+def _installed(uv, context):
+    return _inventory.copy()
+def _run(uv, command, context):
+    assert command == ["tool", "install", "example@1.2", "--python", "3.13", "--color", "never"]
+    assert not _inventory
+    _inventory["example"] = "1.2"
+    return {"retcode": 0}
+"""
+            + sources["uv"]
+        )
         cli = root / "docker"
         cli.write_text(
             "#!/bin/sh\n"
@@ -194,6 +249,7 @@ def replay():
         os.environ["PATH"] = f"{tmp}:/usr/bin:/bin"
         opts = salt.config.minion_config(str(root / "minion"))
         opts.update(root_dir=tmp, cachedir=tmp, module_dirs=[str(modules)])
+        opts["grains"] = {"os": "Debian", "os_family": "Debian", "kernel": "Linux"}
         funcs = salt.loader.minion_mods(opts)
         names = funcs["docker_container_pkg.filter_names"](
             ["app2", "app1", "db", "app1", "app-old"],
@@ -202,6 +258,7 @@ def replay():
         )
         assert names == ["app1", "app2"], names
         assert (root / "docker.calls").read_text().splitlines() == ["info"]
+        tool_replay(opts, funcs)
         mount_replay(root, sources["mount"], opts, funcs)
         state_replay(root, sources, opts)
         print(salt.__file__, "reviewed provider selection and filtering passed")
