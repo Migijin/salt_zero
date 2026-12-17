@@ -138,3 +138,24 @@ passed at 1b549ee370.
 - Z19 and Z32 removed extension environment discovery, multi-master loader and scheduler branches, Thorium dispatch and obsolete configuration. Follow up on remaining environment parameters and shutdown warnings.
 - Z15 moved the Git configuration and reduced resolver helpers behind existing imports. Independent packaging and dynamic extension parity remain open.
 - Z34 measured 239,440 runtime Python lines, 30 declared runtime requirements and 8,191,489 bytes of installed package content. The reduction gate awaits maintainer review and broader parity evidence.
+
+## Z40 integration checkpoint (open)
+
+The [contract and coverage ledger](docs/integration-coverage.md) and
+[argument inventory](docs/capabilities.md#z40-reachability-review) link
+observed requirements to the Debian comparison and private provider replay.
+The pinned reference is c9d3750e5a. Changes 5300650560 through 6dfd7431bf
+establish independent daemon environments, differential compilation,
+PAM and ACL checks, targeted extension refresh, concurrent dispatch, service
+simulation and guarded filesystem effects. Private replay covers reviewed
+Docker, uv, Tailscale and MooseFS functions with controlled dependencies.
+
+The maintainer requested separate verification of outstanding cases. No
+exceptions are approved. Keep Z40 open and the migration gate closed. Resolve
+remaining activation and pillar gaps, then verify privileged operations,
+authorization, external integrations, native platforms and lifecycle cleanup
+as detailed in the ledger. No POP or loader migration is included.
+
+[Hosted Debian comparison at 6dfd7431bf](https://github.com/Migijin/salt_zero/actions/runs/50145805152)
+passed all 24 observation groups. The ledger records the separate Salt
+3008.6 resource API divergence and cache timing limitation.
