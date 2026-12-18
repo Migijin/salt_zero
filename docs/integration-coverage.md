@@ -70,6 +70,9 @@ actual Salt code at the boundary named in the row.
 | P2 | [compiled pillar](../tests/integration/test_pillar.py) | Grain-gated include merges sibling values. Nested list indexing returns integer 443 on one minion, fallback on the other. Check fresh compilation for errors. | Real compiler, synthetic shape | Pass | Pass |
 | P3 | [concurrent states](../tests/integration/test_pillar.py) | Two independent clients submit concurrent SLS jobs to one minion. A bounded shell rendezvous forces overlap. Require the peer marker, check both outputs and verify no job override persists. | Real jobs and files | Pass | Pass |
 | A4 | [compound targeting and external authorization](../tests/integration/test_auth.py) | P@ grain regex and grouped exclusions select one minion. PAM group grants only one function on one target. Reject wrong password, wrong target and wrong function. | Real publish and system group, pam_exec fixture | Pass | Pass |
+| A5 | [token publication](../tests/integration/test_auth.py) | Mint with PAM, publish to the permitted minion, deny the other minion. Expire the same token in the master cache and require authentication failure on the previously permitted target and eviction. | Real publish, fixture PAM verifier and controlled expiry | Pass | Pass |
+| H4 | [renderer failure and recovery](../tests/integration/test_formula.py) | A pillar guard calls test.exception after a file declaration. Both preview and apply must stop before any write. Correct the input, preview, apply and repeat. | Real Jinja, pillar override and file effects | Pass | Pass |
+| F4 | [account requisites](../tests/integration/test_files.py) | Existing group and account precede a parent directory. Two child directories inherit owner, group and mode via use. Watch the children once. | Real Debian account lookup, real directories and test.mod_watch | Pass | Pass |
 | S3 | [inventory and events](../tests/integration/test_execution.py) | Scheduled mine.update publishes network.fqdns for cross-minion retrieval. A tagged minion event reaches a master subscriber with the sender and payload intact. | Real scheduler and bus, loopback-only inventory | Pass | Pass |
 | H3 | [generated includes](../tests/integration/test_formula.py) | Jinja selects two SLS files or fallback via nested pillar, file.file_exists, sys.list_functions and cmd.retcode. user.info and file.gid_to_group supply notification text. | Real providers, synthetic input | Pass | Pass |
 | F3 | [managed template and tree](../tests/integration/test_formula.py) | Check defaults, context override, file ownership and mode, file.recurse, order, watch_in, onchanges_in, creates and require. Preview, apply, converge, introduce drift and verify exact repair effects. | Real files and commands, test.mod_watch instead of init | Pass | Pass |
@@ -134,7 +137,7 @@ side effects and live service access are outside this evidence.
 
 ## Pytest verification
 
-The public selection contains 77 candidate tests. The 43 marked
+The public selection contains 80 candidate tests. The 46 marked
 `differential` also run against the reference. The other 34 check
 candidate-only behavior. The private selection contains five cases per
 interpreter, including separate policy and client parameters.
@@ -153,6 +156,13 @@ Teardown now lets the supervisor forward the signal and keeps the master alive
 during drain. The 30-second limit and failure on forced cleanup remain.
 
 ### Follow-up after PR #8
+
+[Hosted Debian at 3f5903f9ff](https://github.com/Migijin/salt_zero/actions/runs/50231737291)
+passed 80 public cases, including 46 against the pinned reference. Five
+private cases were deselected. A5 checks a real master request before and
+after invalidating the credential in the shared test cache. H4 checks
+render failure and retry. F4 uses the existing Debian nobody account and
+nogroup without creating accounts or writing home directories.
 
 [Hosted Debian at ccf3499daf](https://github.com/Migijin/salt_zero/actions/runs/50205976538)
 passed 75 cases including 41 differential cases. The two subsequent B4
@@ -244,9 +254,9 @@ approved exclusions.
 | Area | Evidence still required |
 |---|---|
 | Activation | Resolve the unmatched pillar assignment, unreadable configuration paths, generated includes, Python renderers, unparsed syntax, map defaults, loop inputs and per-target branch decisions. Compare private nested pillar shapes without publishing keys. Prove which of the wider checkout candidates execute. |
-| Authorization and targeting | Real pam_unix password database, signed key rotation, expired token denial over the wire, resource-targeted jobs and failures crossing owners. A4 uses a generated verifier with the real nobody account and nogroup membership. |
+| Authorization and targeting | Real pam_unix password database, signed key rotation, resource-targeted jobs and failures crossing owners. A4 uses a generated verifier with the real nobody account and nogroup membership. |
 | Scheduling and events | Non-loopback inventory, reconnections, overlapping schedules, cancellation and remote resource refresh. S3 expects no routable interfaces. P3 checks overlapping jobs on the same minion. |
-| Formula behavior | Remaining source/context and requisite combinations, ownership changes, real package mutation, latest and upgrades, apt repository trust, unguarded Git preview, account creation, group changes, real mounts and boot persistence, service restart from watch, use and failed-run recovery. B3 never touches /etc/fstab. The candidate lacks macpackage.installed. |
+| Formula behavior | Remaining source/context and requisite combinations, ownership changes, real package mutation, latest and upgrades, apt repository trust, unguarded Git preview, account creation, group changes, real mounts and boot persistence, service restart from watch and recovery after partially applied changes. B3 never touches /etc/fstab. The candidate lacks macpackage.installed. |
 | Platforms | Native Ubuntu, Raspberry Pi OS, macOS, Homebrew, Windows, Chocolatey and WinRepo integration. Synthetic platform checks and imports establish no native behavior. |
 | Extensions | Original distribution packaging and initialization, live discovery, real Docker daemon, uv environment, Tailscale control plane and MooseFS. Inspect outstanding APK, npm, Steam, WSL, network, OVS, Home Assistant, Hermes, OpenWrt, alternatives and account helper requirements. Reconcile with the full compatibility list. |
 | Lifecycle | Verify shutdown and reconnect under load without pending tasks. Check default cache timing and persistence across upgrades. Compare full per-state change payloads for still unmeasured scenarios. |

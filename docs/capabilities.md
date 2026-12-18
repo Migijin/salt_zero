@@ -251,3 +251,11 @@ reference test.show_notification with text. H3 exercises the function on
 both sides of a generated include branch. The reduced tree had removed
 this state. Native macpackage.installed remains missing in the candidate.
 See the [ledger](integration-coverage.md) for the cases and open limits.
+
+A5 verifies the observed external authentication boundary with a temporary
+credential and a target-restricted group ACL. H4 covers the indexed
+test.exception call during rendering and a corrected pillar override.
+F4 combines group.present, user.present with shell, file.directory with
+names and inherited attributes, require and watch. This establishes
+convergence for existing accounts only. Account creation and privileged
+ownership changes still require separate evidence.
