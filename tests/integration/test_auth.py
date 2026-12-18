@@ -107,3 +107,27 @@ def test_negative_compound_target(target, call, client):
     assert client.cmd(target, "test.ping", tgt_type="compound", timeout=30) == {
         "one": True
     }
+
+
+@pytest.mark.differential
+def test_master_denies_expired_token(call, client, options, pam_secret, monkeypatch):
+    # Mint through the real PAM verifier. Advance just the stored credential's
+    # deadline so neither interpreter needs a wall-clock sleep.
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
+    with salt.auth.LoadAuth(options.copy()) as auth:
+        record = auth.mk_token(
+            {"eauth": "pam", "username": "nobody", "password": pam_secret}
+        )
+        token = record["token"]
+        try:
+            accepted = client.cmd("one", "test.ping", token=token, timeout=30)
+            assert accepted == {"one": True}
+            with pytest.raises(salt.exceptions.AuthorizationError):
+                client.cmd("two", "test.ping", token=token, timeout=30)
+            auth.cache.store("tokens", token, dict(record, expire=1), expires=60)
+            with pytest.raises(salt.exceptions.AuthenticationError):
+                client.cmd("one", "test.ping", token=token, timeout=30)
+            retained = token in auth.list_tokens()
+            assert not retained
+        finally:
+            auth.rm_token(token)

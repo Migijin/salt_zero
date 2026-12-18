@@ -137,3 +137,41 @@ once:
             2 if phase == "repair" else 1
         )
     compare(observed)
+
+
+def test_render_failure_blocks_actions_and_can_recover(root, states, call, compare):
+    target = root / "rendered"
+    (states / "guarded.sls").write_text(
+        """
+early:
+  file.managed:
+    - name: ROOT/rendered
+    - contents: accepted
+{% if not salt['pillar.get']('enabled', False) %}
+{% do salt['test.exception']('contract prerequisite missing') %}
+{% endif %}
+""".replace("ROOT", str(root))
+    )
+    for dry in (True, False):
+        failure = call("one", "state.sls", "guarded", test=dry)["one"]
+        assert isinstance(failure, list) and any(
+            "contract prerequisite missing" in error for error in failure
+        ), failure
+        assert not target.exists()
+
+    outcomes = []
+    for dry in (True, False, False):
+        result = call(
+            "one", "state.sls", "guarded", test=dry, pillar={"enabled": True}
+        )["one"]
+        assert isinstance(result, dict) and len(result) == 1, result
+        item = next(iter(result.values()))
+        assert item["__id__"] == "early"
+        outcomes.append([item["result"], bool(item["changes"])])
+        if dry:
+            assert not target.exists()
+        else:
+            assert target.read_text() == "accepted\n"
+    assert outcomes[0][0] is None
+    assert outcomes[1:] == [[True, True], [True, False]]
+    compare({"recovery": outcomes})
