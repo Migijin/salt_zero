@@ -154,7 +154,20 @@ repository:
     assert apply(config)["repository"]["changes"]
     assert source.read_text().split() == entry.split()
     assert not apply(config)["repository"]["changes"]
-    for version in ("1.0", "2.0"):
+
+    def inventory():
+        return subprocess.check_output(
+            ["dpkg-query", "-W", "-f=" + "${Package}=${Version}\n"], text=True
+        ).splitlines()
+
+    baseline = inventory()
+    previous = None
+    for version, action in (
+        ("1.0", "installed"),
+        ("2.0", "installed"),
+        ("3.0", "latest"),
+        ("4.0", "uptodate"),
+    ):
         (control / "control").write_text(
             f"Package: zfixture\nVersion: {version}\nArchitecture: all\nMaintainer: Test <test@example.invalid>\nDescription: fixture\n"
         )
@@ -180,20 +193,34 @@ repository:
             check=True,
         )
         subprocess.run(update, check=True, timeout=60)
-        sls = f"zfixture:\n  pkg.installed:\n    - version: '{version}'\n    - refresh: false\n"
+        sls = f"zfixture:\n  pkg.{action}:\n    - refresh: false\n"
+        if action == "installed":
+            sls += f"    - version: '{version}'\n"
+        if action == "uptodate":
+            simulation = subprocess.check_output(
+                ["apt-get", "-s", "upgrade"], text=True
+            )
+            assert [
+                line.split()[1]
+                for line in simulation.splitlines()
+                if line.startswith("Inst ")
+            ] == ["zfixture"]
         assert apply(sls, True)["zfixture"]["result"] is None
         if version == "1.0":
             assert not installed.exists()
         else:
-            assert installed.read_text() == "1.0"
+            assert installed.read_text() == previous
         assert apply(sls)["zfixture"]["changes"]
         assert installed.read_text() == version
+        assert sorted(inventory()) == sorted([*baseline, f"zfixture={version}"])
+        previous = version
         assert not apply(sls)["zfixture"]["changes"]
     remove = "zfixture:\n  pkg.removed: []\n"
     assert apply(remove, True)["zfixture"]["result"] is None and installed.exists()
     assert apply(remove)["zfixture"]["changes"]
     assert not installed.exists()
     assert not apply(remove)["zfixture"]["changes"]
+    assert inventory() == baseline
 
 
 @pytest.mark.mount_namespace
