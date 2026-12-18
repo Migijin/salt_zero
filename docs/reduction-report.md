@@ -519,6 +519,31 @@ Phase 1B runtime and previous discovery behavior.
 
 ## Phase 1D
 
+### Reconciliation with the Z40 pytest suite
+
+Merge 402a969ab3 incorporates master f4ae930d6b after PR #11. The salt/
+tree is identical to 5345b269c2. Comparing with that master isolates the
+runtime change from the test migration. Runtime Python fell from 239,440
+to 236,691 lines, a net deletion of 2,749. Seven additional pytest cases
+add 67 lines, giving a net repository Python reduction of 2,682 lines.
+The merged tree has 710 tracked files versus 713 on master. The wheel
+still contains 393 salt/ files and 8,105,015 uncompressed bytes.
+
+The [pytest ledger](integration-coverage.md) covers the current commands
+and the open Z40 gate. R1 already checked resource loading. D1 carries
+forward the remaining structural assertions without restoring the old
+runner. The historical measurements below use the earlier master.
+
+The [hosted Debian PR check](https://github.com/Migijin/salt_zero/actions/runs/50202550894)
+passed all 59 public cases with `python -m pytest`, including 27 comparisons
+against independently initialized pinned Salt. Tornado emitted one event
+loop deprecation warning. The five private cases were deselected in CI.
+Offline replay with the documented extractor and
+`python -m pytest -s -m private --tb=no --no-showlocals -q` passed all five
+on each interpreter using controlled external commands and API substitutes.
+
+### Original measurements
+
 Z32 and Z34 compare merged PR #7 (`38ad144dbf`) with runtime `1d8c635f8f`.
 The previous tables retain the upstream and earlier phase measurements.
 
@@ -572,7 +597,7 @@ plugins to engine because it now lives directly under salt/.
   clients, transport implementations or loader contracts requires separate
   compatibility work. No provider migration or transport redesign occurred.
 
-### Verification
+### Original verification before Z40
 
 The local test root used Debian 13.8 arm64, a private physical copy of Python
 3.13, a new empty dependency directory and a private build cache. The launcher

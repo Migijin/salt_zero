@@ -22,7 +22,7 @@ candidate binds the same ports. Each interpreter checks the expected
 semantics. Tests that compare results exchange JSON under pytest's temporary
 directory, one observation mapping per test case. Each candidate assertion
 compares its complete mapping with the corresponding reference mapping.
-Configuration rejection and token expiry checks apply to the candidate only.
+Configuration rejection, structural compatibility and token expiry checks apply to the candidate only.
 
 Tests requesting daemons share a session-scoped master and
 two persistent minions, keypairs, job cache, state roots, pillar, extension
@@ -55,6 +55,7 @@ actual Salt code at the boundary named in the row.
 | A1 | [pending keys and compound selection](../tests/integration/test_auth.py) | Only one accepted minion responds to wildcard, then both authenticate. G@ with compound intersection selects one. | Real | Pass | Pass |
 | A2 | [PAM and function ACL](../tests/integration/test_auth.py) | Salt PAM subprocess accepts the generated token and rejects an altered one. Function ACL allows test.ping and denies cmd.run. | Real PAM stack, synthetic pam_exec verifier, direct ACL evaluation | Pass | Pass |
 | A3 | [candidate guards](../tests/integration/test_configuration.py) and [token expiry](../tests/integration/test_auth.py) | Valid then expired token, unsupported configuration and platform rejection, provider import checks | Candidate-specific guardrails | Different upstream contracts | Pass |
+| D1 | [Phase 1D structure](../tests/integration/test_structure.py) and [configuration](../tests/integration/test_configuration.py) | Reject master_tops. ACL and pillar preserve class identity after pickle. Verify logging, child option isolation, legacy and current presence formats, expiry and external pillar discovery. | Real candidate wheel, synthetic extension | Different upstream contracts | Pass |
 | R1 | [discovery and registration](../tests/integration/test_resources.py) | Two IDs receive independent injected resource contexts, context resets, out-of-order chunks preserve other types, ambiguous bare ID resolves by type, managing owner and T@ match, removal prunes stale IDs | Real loader and registry, synthetic VM provider | Pass | Pass |
 | S1 | [scheduled marker and mine](../tests/integration/test_execution.py) | Scheduled file.touch creates marker. Second minion observes first minion's published OS through mine.get. | Real | Pass | Pass |
 | P1 | [pillar, grains and accounts](../tests/integration/test_execution.py) | Masking on both minions, unmasked marker only on assigned minion. Debian identity, architecture from dpkg, kernel, release, loopback and CPU grain types. Verify user.info and user.primary_group. | Real Debian | Pass | Pass |
@@ -118,8 +119,8 @@ side effects and live service access are outside this evidence.
 
 ## Pytest verification
 
-The public selection contains 52 candidate tests. The 27 marked
-`differential` also run against the reference. The other 25 check
+The public selection contains 59 candidate tests. The 27 marked
+`differential` also run against the reference. The other 32 check
 candidate-only behavior. The private selection contains five cases per
 interpreter, including separate policy and client parameters.
 
