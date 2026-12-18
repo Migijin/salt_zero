@@ -47,3 +47,85 @@ def test_registration_owner_and_targeting(options, reference, compare):
     ]
     registry.register_minion("fixture", {})
     assert not registry.has_srn("vm", "a")
+
+
+def test_entry_point_overlay_and_concurrent_context(
+    extension_package, tmp_path, compare
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    opts = salt.config.minion_config(str(tmp_path / "minion"))
+    opts.update(cachedir=str(tmp_path), root_dir=str(tmp_path), grains={"id": "owner"})
+    host = extension_package / "modules"
+    host.mkdir()
+    (host / "identity.py").write_text('def read(): return __grains__["id"]\n')
+    overlay = extension_package / "resources" / "policy" / "modules"
+    overlay.mkdir(parents=True)
+    (overlay / "identity.py").write_text(
+        '__func_alias__ = {"read_": "read"}\n'
+        'def read_(): return [__minion__["identity.read"](), __resource__["id"]]\n'
+        "def nested(wait):\n"
+        '    before = __salt__["identity.read"]()\n'
+        "    wait()\n"
+        '    return before, __salt__["identity.read"]()\n'
+    )
+    owner = salt.loader.minion_mods(opts, loaded_base_name="contract.owner")
+    assert owner["identity.read"]() == "owner"
+    policy = salt.loader.resource_modules(
+        opts, "policy", minion_mods=owner, loaded_base_name="contract.policy"
+    )
+    other = salt.loader.resource_modules(
+        opts, "other", minion_mods=owner, loaded_base_name="contract.other"
+    )
+    assert "identity.read" not in other
+    assert "cmd.run" not in policy
+    assert "identity.nested" not in owner
+    nested = policy["identity.nested"]
+    barrier = Barrier(2, timeout=10)
+    context = salt.loader.context.resource_ctxvar
+
+    def inspect_resource(name):
+        assert context.get() == {}
+        token = context.set({"id": name})
+        try:
+            before, after = nested(barrier.wait)
+            assert before == after == ["owner", name]
+            return after
+        finally:
+            context.reset(token)
+            assert context.get() == {}
+
+    with ThreadPoolExecutor(2) as pool:
+        values = list(pool.map(inspect_resource, ("first", "second")))
+    assert context.get() == {}
+    compare({"nested": values})
+
+
+def test_refresh_one_owner_preserves_other_types(options, compare):
+    registry = get_registry(options)
+    registry.register_minion("one", {"policy": ["shared", "obsolete"]})
+    registry.register_minion("two", {"host": ["shared"], "policy": ["kept"]})
+    try:
+        assert sorted(registry.resolve_bare_resource_id("shared")) == [
+            ("host", "shared"),
+            ("policy", "shared"),
+        ]
+        registry.register_minion("one", {"policy": ["replacement"]})
+        refreshed = get_registry(options)
+        assert not refreshed.has_srn("policy", "obsolete")
+        assert not refreshed.has_srn("policy", "shared")
+        assert refreshed.resolve_bare_resource_id("shared") == [("host", "shared")]
+        owners = [
+            refreshed.get_managing_minions_for_srn(kind, name)
+            for kind, name in (
+                ("policy", "replacement"),
+                ("host", "shared"),
+                ("policy", "kept"),
+            )
+        ]
+        assert owners == [["one"], ["two"], ["two"]]
+        compare({"owners": owners})
+    finally:
+        for owner in ("one", "two"):
+            registry.register_minion(owner, {})

@@ -42,6 +42,7 @@ pillar or grains do not apply. The following state definition will fail with a m
 """
 
 
+from salt.exceptions import SaltInvocationError
 from salt.state import _gen_tag
 
 
@@ -92,6 +93,13 @@ def fail_without_changes(name, **kwargs):  # pylint: disable=unused-argument
         ret["comment"] = "If we weren't testing, this would be a failure!"
 
     return ret
+
+
+def show_notification(name, text=None, **kwargs):
+    """Return the formula's notification without reporting any resource change."""
+    if not text:
+        raise SaltInvocationError("Missing required argument text.")
+    return {"name": name, "changes": {}, "result": True, "comment": text}
 
 
 def mod_watch(name, sfun=None, **kwargs):

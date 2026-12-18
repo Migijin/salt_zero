@@ -182,3 +182,16 @@ interpreter before the candidate. Test-scoped comparisons preserve both
 observations previously named `apply`. The [coverage ledger](docs/integration-coverage.md)
 records the private replay procedure, selection commands and remaining gaps.
 This test refactor leaves Z40 open and does not authorize migration.
+
+### Z40 follow-up after PR #8
+
+The [ledger](docs/integration-coverage.md) records the cold roots race
+reproduction and fix, restored notification state, entry-point discovery,
+resource overlays, concurrent jobs, nested pillar, PAM authorization,
+events, scheduled inventory and additional provider cases. [Hosted Debian](https://github.com/Migijin/salt_zero/actions/runs/50231737291)
+passed 80 public cases including 46 reference comparisons. These include
+wire denial after token expiry, recovery after a Jinja error and inherited
+directory attributes with account requisites. All five private cases
+passed locally on each runtime. The unguarded Git preview
+baseline failure, unknown activation, privileged changes and native platform
+gaps remain open. No exceptions or migration approval are implied.

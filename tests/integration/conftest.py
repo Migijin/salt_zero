@@ -97,7 +97,16 @@ def states(root):
     for path in (states, pillar):
         path.mkdir()
     (pillar / "top.sls").write_text("base:\n  'one':\n    - private\n")
-    (pillar / "private.sls").write_text("marker: synthetic\n")
+    (pillar / "private.sls").write_text(
+        "include:\n  - assigned\nmarker: synthetic\ncontract:\n  enabled: true\n"
+    )
+    (pillar / "assigned.sls").write_text(
+        "{% if grains['os_family'] == 'Debian' %}\n"
+        "contract:\n  owner: {{ grains['id'] }}\n  names: [first, second]\n"
+        "  profiles:\n    base:\n      groups:\n        - rules:\n"
+        "            - match:\n                ports: [80, 443]\n"
+        "{% endif %}\n"
+    )
     (states / "top.sls").write_text("include:\n  - assignments\n")
     (states / "assignments.sls").write_text("base:\n  '*':\n    - example\n")
     target = root / "output"
@@ -154,7 +163,10 @@ def start_daemons(root, children, extensions, states, pillar, user):
             "transport": "zeromq",
         }
         if role == "master":
+            opts["auth.pam.python"] = sys.executable
+            opts["auth.pam.service"] = "contract"
             opts.update(
+                external_auth={"pam": {"nogroup%": [{"one": ["^test[.]ping$"]}]}},
                 file_roots={"base": [str(states)]},
                 # New SLS and module names are published between jobs.
                 fileserver_list_cache_time=0,
@@ -167,12 +179,18 @@ def start_daemons(root, children, extensions, states, pillar, user):
                 module_dirs=[str(extensions)],
                 mine_functions={"grains.get": ["os"]},
                 schedule={
+                    "inventory": {
+                        "function": "mine.update",
+                        "kwargs": {"mine_functions": {"network.fqdns": []}},
+                        "seconds": 15,
+                        "return_job": False,
+                    },
                     "marker": {
                         "function": "file.touch",
                         "args": [str(directory / "ran")],
                         "seconds": 5,
                         "return_job": False,
-                    }
+                    },
                 },
                 master="127.0.0.1",
                 master_port=24506,
@@ -187,7 +205,9 @@ def start_daemons(root, children, extensions, states, pillar, user):
             "-c",
             str(directory),
         ]
-        children.append(subprocess.Popen(cmd, start_new_session=True))
+        # PAM starts the physical interpreter, which can be outside the venv.
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+        children.append(subprocess.Popen(cmd, start_new_session=True, env=env))
         if role == "master":
             time.sleep(3)
     return master
@@ -270,3 +290,27 @@ def call(client, options, wait_for):
     keys.accept(match="two")
     wait_for(lambda: call("two", "test.ping") == {"two": True})
     return call
+
+
+@pytest.fixture
+def extension_package(tmp_path, monkeypatch):
+    """Expose an installed-layout package through real metadata discovery."""
+    import salt.utils.entrypoints
+
+    package = tmp_path / "contract_extension"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    metadata = tmp_path / "contract_extension-1.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: contract-extension\nVersion: 1\n")
+    (metadata / "entry_points.txt").write_text(
+        "[salt.loader]\ncontract = contract_extension\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    clear = salt.utils.entrypoints.iter_entry_points.__wrapped__.cache_clear
+    clear()
+    try:
+        yield package
+    finally:
+        clear()
+        sys.modules.pop(package.name, None)

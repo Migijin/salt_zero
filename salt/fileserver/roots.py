@@ -336,7 +336,7 @@ def _file_lists(load, form):
     list_cachedir = os.path.join(__opts__["cachedir"], "file_lists", "roots")
     if not os.path.isdir(list_cachedir):
         try:
-            os.makedirs(list_cachedir)
+            os.makedirs(list_cachedir, exist_ok=True)
         except OSError:
             log.critical("Unable to make cachedir %s", list_cachedir)
             return []

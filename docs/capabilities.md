@@ -221,3 +221,41 @@ verification. No site-specific names or contents are retained.
 | test.nop | — · name · name, require · name, require, require_in |
 | test.show_notification | — · name |
 | user.present | name, require · name, require, shell · shell |
+
+### Z40 follow-up evidence after PR #8
+
+A read-only rescan of SLS, Jinja, Python and packaging sources confirmed
+the host and policy split and a module-style salt.loader entry point. X2
+uses installed-layout metadata. L3 now discovers both reviewed providers
+through one synthetic package with a resource override. Neither imports
+private checkout initialization code.
+
+Of the 29 distinct direct pillar assignments, 24 resolve to literal YAML
+mappings and four have templates using grains. Two of the four contain
+conditionals. The unmatched assignment has no direct SLS or init file
+and no case-insensitive stem match in the pillar tree. Literal mappings
+contain lists up to eight levels below the root. P2 uses synthetic nested
+mappings, sequences and integers. No private key or value is copied.
+Static file presence cannot establish target activation.
+
+An independent traversal of direct assignments and simple literal include
+lists across the 14 configured roots reached a 40-file subset of the
+earlier closure. One file in this subset references test.show_notification,
+one references macpackage.installed and three use file.recurse. These counts
+are lower bounds. They do not supersede the 45-file reachability review.
+
+The state tree contains file.file_exists, sys.list_functions, cmd.retcode,
+user.info, pillar.get, P@ and watch_in. Checkout sources add file.gid_to_group,
+file.recurse, query_method and onchanges_in. Eight checkout SLS files
+reference test.show_notification with text. H3 exercises the function on
+both sides of a generated include branch. The reduced tree had removed
+this state. Native macpackage.installed remains missing in the candidate.
+See the [ledger](integration-coverage.md) for the cases and open limits.
+
+A5 verifies the observed external authentication boundary with a temporary
+credential and a target-restricted group ACL. H4 covers the indexed
+test.exception call during rendering and a corrected pillar override.
+F4 combines group.present, user.present with shell, file.directory with
+names and inherited attributes, require and watch. This establishes
+convergence for existing accounts only. Account creation and privileged
+ownership changes still require separate evidence.

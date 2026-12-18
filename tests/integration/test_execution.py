@@ -11,6 +11,7 @@ import salt.utils.pkg.deb
 
 import salt.loader
 import salt.runners.winrepo
+import salt.utils.event
 
 pytestmark = pytest.mark.differential
 
@@ -88,3 +89,25 @@ def test_apt_provider(call, compare):
     result = call("one", "test.provider", "pkg")
     assert result == {"one": "aptpkg"}
     compare({"provider": result})
+
+
+def test_scheduled_inventory_not_explicit_mine(call, wait_for, compare):
+    # network.fqdns is only in the scheduled kwargs. The explicit mine.update
+    # in the marker scenario publishes grains.get alone.
+    expected = {"one": {"fqdns": []}}
+    wait_for(
+        lambda: call("two", "mine.get", "one", "network.fqdns") == {"two": expected}
+    )
+    compare({"scheduled": call("two", "mine.get", "one", "network.fqdns")})
+
+
+def test_minion_event_delivery(options, call, compare):
+    tag = "contract/inventory/refresh"
+    payload = {"revision": 2}
+    with salt.utils.event.get_event("master", opts=options) as bus:
+        assert call("one", "event.fire_master", payload, tag) == {"one": True}
+        event = bus.get_event(wait=15, tag=tag, full=True)
+    assert event and event["tag"] == tag
+    assert event["data"]["id"] == "one"
+    assert event["data"]["data"] == payload
+    compare({"event": [event["tag"], event["data"]["id"], event["data"]["data"]]})
