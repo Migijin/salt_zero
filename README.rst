@@ -30,4 +30,8 @@ standard pytest arguments::
 The test uses synthetic data and isolated keys. Never run it against a live
 master. Keep production configuration, keys and state trees outside the image.
 
-See docs/integration-coverage.md for assertions, limitations and private replay.
+The default run excludes private replay and the four disposable system tests.
+The latter use separate fresh Docker layers on an expendable CI VM, including
+a read-only container with a private mount namespace. Never run those steps
+on the production master. See docs/integration-coverage.md for the commands,
+assertions, limitations and private replay.
