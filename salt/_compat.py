@@ -13,5 +13,3 @@ if sys.version_info >= (3, 9, 5):
     import ipaddress
 else:
     import salt.ext.ipaddress as ipaddress
-
-import importlib.metadata as importlib_metadata

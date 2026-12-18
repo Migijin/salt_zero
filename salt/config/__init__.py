@@ -608,11 +608,6 @@ VALID_OPTS = immutabletypes.freeze(
         # turned off.
         "auto_accept": bool,
         "autosign_timeout": int,
-        # A mapping of external systems that can be used to generate topfile data.
-        "master_tops": dict,
-        # Whether or not matches from master_tops should be executed before or
-        # after those from the top file(s).
-        "master_tops_first": bool,
         "job_cache": bool,
         # Define a returner to be used as an external job caching storage backend
         "ext_job_cache": str,
@@ -1164,7 +1159,6 @@ DEFAULT_MINION_OPTS = immutabletypes.freeze(
         "auth_tries": 7,
         "auth_retries": 0,
         "master_tries": _MASTER_TRIES,
-        "master_tops_first": False,
         "auth_safemode": False,
         "restart_on_error": False,
         "ping_interval": 0,
@@ -1358,8 +1352,6 @@ DEFAULT_MASTER_OPTS = immutabletypes.freeze(
         "renderer_blacklist": [],
         "failhard": False,
         "state_top": "top.sls",
-        "master_tops": {},
-        "master_tops_first": False,
         "job_cache": True,
         "ext_job_cache": "",
         "master_job_cache": "local_cache",
@@ -2423,7 +2415,7 @@ def _adjust_log_file_override(overrides, default_log_file):
 
 def _reject_retired_services(opts):
     for key in (
-        "beacons", "reactor", "engines", "thorium_roots", "multimaster",
+        "master_tops", "beacons", "reactor", "engines", "thorium_roots", "multimaster",
         "master_shuffle", "master_failback", "master_failback_interval", "random_master",
     ):
         if opts.get(key):

@@ -294,7 +294,7 @@ class ReqServerChannel:
         else:
             self.cache_cli = False
             # Make an minion checker object
-            self.ckminions = salt.utils.minions.CkMinions.factory(self.opts)
+            self.ckminions = salt.utils.minions.CkMinions(self.opts)
         self.master_key = salt.crypt.MasterKeys(self.opts)
         self.payload_handler = payload_handler
         if hasattr(self.transport, "post_fork"):
@@ -665,7 +665,7 @@ class ReqServerChannel:
         af.cache_cli = getattr(self, "cache_cli", False)
         af.ckminions = getattr(
             self, "ckminions", None
-        ) or salt.utils.minions.CkMinions.factory(self.opts)
+        ) or salt.utils.minions.CkMinions(self.opts)
         return await af._auth(load, sign_messages, version)
 
     def close(self):
@@ -678,6 +678,17 @@ class ReqServerChannel:
                     self.ckminions.cache.destroy()
                 self.ckminions.cache = None
             self.ckminions = None
+
+
+def _pool_transport_opts(opts):
+    """Preserve pool selection without mutating options or copying shared secrets."""
+    ttype = opts.get("transport", "zeromq")
+    if ttype not in salt.transport.TRANSPORTS:
+        raise ValueError(f"Unsupported transport type: {ttype}")
+    if "transport" not in opts:
+        # Common factories also consult pillar; pool routing historically did not.
+        return dict(opts, transport=ttype)
+    return opts
 
 
 class PoolRoutingChannel:
@@ -791,7 +802,7 @@ class PoolRoutingChannel:
             self.cache_cli = CacheCli(self.opts)
         else:
             self.cache_cli = False
-            self.ckminions = salt.utils.minions.CkMinions.factory(self.opts)
+            self.ckminions = salt.utils.minions.CkMinions(self.opts)
 
     def _build_routing_table(self):
         """
@@ -886,7 +897,6 @@ class PoolRoutingChannel:
         """
         import salt.master
         import salt.transport.base
-        from salt.utils.channel import create_server_transport
 
         # Pass secrets if not present (critical for decryption in routing)
         if "secrets" not in kwargs:
@@ -928,7 +938,9 @@ class PoolRoutingChannel:
 
             # Create RequestServer for this pool using transport factory
             try:
-                pool_transport = create_server_transport(pool_opts)
+                pool_transport = salt.transport.request_server(
+                    _pool_transport_opts(pool_opts)
+                )
                 # We wrap it in a minimal ReqServerChannel for compatibility
                 pool_server = ReqServerChannel(pool_opts, pool_transport)
                 pool_server.pre_fork(process_manager, *args, **kwargs)
@@ -1006,7 +1018,6 @@ class PoolRoutingChannel:
                 return
 
         import salt.master
-        from salt.utils.channel import create_request_client
 
         self.io_loop = io_loop
         client_loop = salt.utils.asynchronous.aioloop(io_loop)
@@ -1076,7 +1087,11 @@ class PoolRoutingChannel:
                     per_opts = pool_opts.copy()
                     per_opts["master_uri"] = per_worker_uris[idx]
                     # Use our dedicated request client factory for routing
-                    clients.append(create_request_client(per_opts, client_loop))
+                    clients.append(
+                        salt.transport.request_client(
+                            _pool_transport_opts(per_opts), io_loop=client_loop
+                        )
+                    )
                 self.pool_clients[pool_name] = clients
                 self.pool_client_next[pool_name] = 0
                 log.info(
@@ -1398,7 +1413,7 @@ class PubServerChannel:
 
     def __init__(self, opts, transport, presence_events=False):
         self.opts = opts
-        self.ckminions = salt.utils.minions.CkMinions.factory(self.opts)
+        self.ckminions = salt.utils.minions.CkMinions(self.opts)
         self.transport = transport
         self.aes_funcs = salt.master.AESFuncs(self.opts)
         self.present = {}
@@ -1421,7 +1436,7 @@ class PubServerChannel:
         self.presence_events = state["presence_events"]
         self.transport = state["transport"]
         self.event = salt.utils.event.get_event("master", opts=self.opts, listen=False)
-        self.ckminions = salt.utils.minions.CkMinions.factory(self.opts)
+        self.ckminions = salt.utils.minions.CkMinions(self.opts)
         self.present = {}
         self.aes_funcs = None
         self.master_key = salt.crypt.MasterKeys(self.opts)

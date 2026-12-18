@@ -120,7 +120,7 @@ def get_minion_data(minion, opts):
     grains = None
     pillar = None
     if opts.get("minion_data_cache", False):
-        cache = salt.cache.factory(opts)
+        cache = salt.cache.Cache(opts)
         if minion is None:
             for id_ in cache.list("grains"):
                 grains = cache.fetch("grains", id_)
@@ -414,7 +414,7 @@ class CkMinions:
         # → ``minion`` before ``salt.config`` finishes loading (mixed trees).
 
         self.opts = opts
-        self.cache = salt.cache.factory(opts)
+        self.cache = salt.cache.Cache(opts)
         self.key = salt.key.get_key(opts)
         # TODO: this is actually an *auth* check
         if self.opts.get("transport", "zeromq") in salt.transport.TRANSPORTS:
@@ -425,10 +425,6 @@ class CkMinions:
     @property
     def registry(self):
         return salt.utils.resource_registry.get_registry(self.opts)
-
-    @staticmethod
-    def factory(opts):
-        return CkMinions(opts)
 
     def _check_nodegroup_minions(self, expr, greedy):  # pylint: disable=unused-argument
         """

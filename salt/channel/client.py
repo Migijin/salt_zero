@@ -24,6 +24,10 @@ from salt.utils.asynchronous import SyncWrapper, aioloop
 log = logging.getLogger(__name__)
 
 
+def _channel_loop(io_loop):
+    return asyncio.get_event_loop() if io_loop is None else aioloop(io_loop, warn=True)
+
+
 def _cluster_retry(data):
     """
     Check if ``data`` is a clustered master's "come back later" reply.
@@ -109,21 +113,9 @@ class AsyncReqChannel:
     @classmethod
     def factory(cls, opts, **kwargs):
 
-        # Default to ZeroMQ for now
-        ttype = "zeromq"
-        # determine the ttype
-        if "transport" in opts:
-            ttype = opts["transport"]
-        elif "transport" in opts.get("pillar", {}).get("master", {}):
-            ttype = opts["pillar"]["master"]["transport"]
-
         if "master_uri" not in opts and "master_uri" in kwargs:
             opts["master_uri"] = kwargs["master_uri"]
-        io_loop = kwargs.get("io_loop")
-        if io_loop is None:
-            io_loop = asyncio.get_event_loop()
-        else:
-            io_loop = aioloop(io_loop, warn=True)
+        io_loop = _channel_loop(kwargs.get("io_loop"))
 
         timeout = opts.get("request_channel_timeout", REQUEST_CHANNEL_TIMEOUT)
         tries = opts.get("request_channel_tries", REQUEST_CHANNEL_TRIES)
@@ -539,11 +531,7 @@ class AsyncPubChannel:
             opts["detect_mode"] = True
             log.info("Transport is set to detect; using %s", ttype)
 
-        io_loop = kwargs.get("io_loop")
-        if io_loop is None:
-            io_loop = asyncio.get_event_loop()
-        else:
-            io_loop = aioloop(io_loop, warn=True)
+        io_loop = _channel_loop(kwargs.get("io_loop"))
 
         auth = salt.crypt.AsyncAuth(opts, io_loop=io_loop)
         host = opts.get("master_ip", "127.0.0.1")
@@ -560,9 +548,7 @@ class AsyncPubChannel:
 
     def __init__(self, opts, transport, auth, io_loop=None):
         self.opts = opts
-        self.io_loop = (
-            asyncio.get_event_loop() if io_loop is None else aioloop(io_loop, warn=True)
-        )
+        self.io_loop = _channel_loop(io_loop)
         self.auth = auth
         try:
             # This loads or generates the minion's public key.

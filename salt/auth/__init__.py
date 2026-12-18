@@ -30,7 +30,7 @@ import salt.utils.files
 import salt.utils.minions
 import salt.utils.network
 import salt.utils.user
-from salt.utils.decorators import cached_property
+from functools import cached_property
 
 log = logging.getLogger(__name__)
 
@@ -63,11 +63,11 @@ class LoadAuth:
         self.max_fail = 1.0
         self.auth = salt.loader.auth(opts)
         self._ckminions = ckminions
-        self.cache = salt.cache.factory(opts)
+        self.cache = salt.cache.Cache(opts)
 
     @cached_property
     def ckminions(self):
-        return self._ckminions or salt.utils.minions.CkMinions.factory(self.opts)
+        return self._ckminions or salt.utils.minions.CkMinions(self.opts)
 
     def destroy(self):
         """

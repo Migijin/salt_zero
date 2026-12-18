@@ -71,9 +71,7 @@ except AttributeError:
     salt_SIGKILL = signal.SIGTERM
 
 
-
 log = logging.getLogger(__name__)
-
 
 
 def _clear_grains_cache():
@@ -637,40 +635,6 @@ def list_extmods():
     return ret
 
 
-def sync_log_handlers(
-    saltenv=None, refresh=True, extmod_whitelist=None, extmod_blacklist=None
-):
-    """
-    .. versionadded:: 2015.8.0
-
-    Sync log handlers from ``salt://_log_handlers`` to the minion
-
-    saltenv
-        Only the base environment is supported.
-
-    refresh : True
-        If ``True``, refresh the available execution modules on the minion.
-        This refresh will be performed even if no new log handlers are synced.
-        Set to ``False`` to prevent this refresh.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    CLI Examples:
-
-    .. code-block:: bash
-
-        salt '*' saltutil.sync_log_handlers
-    """
-    ret = _sync("log_handlers", saltenv, extmod_whitelist, extmod_blacklist)
-    if refresh:
-        refresh_modules()
-    return ret
-
-
 def sync_pillar(
     saltenv=None,
     refresh=True,
@@ -718,43 +682,6 @@ def sync_pillar(
         # we don't need to call refresh_modules here because it's done by refresh_pillar
         refresh_pillar(clean_cache=clean_pillar_cache)
     return ret
-
-
-def sync_tops(
-    saltenv=None,
-    refresh=True,
-    extmod_whitelist=None,
-    extmod_blacklist=None,
-):
-    """
-    .. versionadded:: 3007.0
-
-    Sync master tops from ``salt://_tops`` to the minion.
-
-    saltenv
-        Only the base environment is supported.
-
-    extmod_whitelist : None
-        comma-separated list of modules to sync
-
-    extmod_blacklist : None
-        comma-separated list of modules to blacklist based on type
-
-    .. note::
-        This function will raise an error if executed on a traditional (i.e.
-        not masterless) minion
-
-    CLI Examples:
-
-    .. code-block:: bash
-
-        salt '*' saltutil.sync_tops
-    """
-    if __opts__["file_client"] != "local":
-        raise CommandExecutionError(
-            "Master top modules can only be synced to masterless minions"
-        )
-    return _sync("tops", saltenv, extmod_whitelist, extmod_blacklist)
 
 
 def sync_executors(
@@ -816,8 +743,7 @@ def sync_all(
 
     refresh : True
         Also refresh the execution modules and recompile pillar data available
-        to the minion. If this is a masterless minion, also refresh the environments
-        from which extension modules are synced after syncing master tops.
+        to the minion.
         This refresh will be performed even if no new dynamic
         modules are synced. Set to ``False`` to prevent this refresh.
 
@@ -856,9 +782,6 @@ def sync_all(
     """
     log.debug("Syncing all")
     ret = {}
-    if __opts__["file_client"] == "local":
-        # Sync tops first since this might influence the other syncs
-        ret["tops"] = sync_tops(saltenv, refresh, extmod_whitelist, extmod_blacklist)
     ret["modules"] = sync_modules(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["states"] = sync_states(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["grains"] = sync_grains(saltenv, False, extmod_whitelist, extmod_blacklist)
@@ -870,9 +793,6 @@ def sync_all(
     )
     ret["output"] = sync_output(saltenv, False, extmod_whitelist, extmod_blacklist)
     ret["utils"] = sync_utils(saltenv, False, extmod_whitelist, extmod_blacklist)
-    ret["log_handlers"] = sync_log_handlers(
-        saltenv, False, extmod_whitelist, extmod_blacklist
-    )
     ret["executors"] = sync_executors(
         saltenv, False, extmod_whitelist, extmod_blacklist
     )

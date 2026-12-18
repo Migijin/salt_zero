@@ -147,6 +147,12 @@ passed at 1b549ee370.
 - Z15 moved the Git configuration and reduced resolver helpers behind existing imports. Independent packaging and dynamic extension parity remain open.
 - Z34 measured 239,440 runtime Python lines, 30 declared runtime requirements and 8,191,489 bytes of installed package content. The reduction gate awaits maintainer review and broader parity evidence.
 
+## Phase 1D evidence
+
+- Z32 through 1d8c635f8f flattened ACL and pillar, removed two dormant plugin families and simplified sync, logging, configuration, presence and channel plumbing. The [runtime audit](docs/runtime-audit.md) records the remaining package boundaries.
+- Z34 measured 43 to 39 runtime directories, 41 to 36 packages and 239,440 to 236,691 runtime Python lines. The [reduction report](docs/reduction-report.md#phase-1d) separates relocation and deletion. The isolated Debian arm64 wheel and [hosted Debian integration](https://github.com/Migijin/salt_zero/actions/runs/50137505162) passed. Maintainer review, shutdown warnings and broader parity remain open.
+- Merge 402a969ab3 preserved the Phase 1D runtime and ported its checks to pytest after PR #11. All 59 public cases passed, including 27 reference comparisons. Five offline private cases passed on each interpreter. [Verification details](docs/reduction-report.md#reconciliation-with-the-z40-pytest-suite) leave Z40 open.
+
 ## Z40 integration checkpoint (open)
 
 The [contract and coverage ledger](docs/integration-coverage.md) and

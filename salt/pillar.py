@@ -31,6 +31,12 @@ from salt.version import __version__
 log = logging.getLogger(__name__)
 
 
+def _remote_pillar(opts):
+    if opts["file_client"] == "remote":
+        return opts.get("master_type") != "disable"
+    return opts["file_client"] == "local" and opts.get("use_master_when_local")
+
+
 def get_pillar(
     opts,
     grains,
@@ -46,52 +52,26 @@ def get_pillar(
     """
     Return the correct pillar driver based on the file_client option
     """
-    # When file_client is 'local' this makes the minion masterless
-    # but sometimes we want the minion to read its files from the local
-    # filesystem instead of asking for them from the master, but still
-    # get commands from the master.
-    # To enable this functionality set file_client=local and
-    # use_master_when_local=True in the minion config.  Then here we override
-    # the file client to be 'remote' for getting pillar.  If we don't do this
-    # then the minion never sends the event that the master uses to update
-    # its minion_data_cache.  If the master doesn't update the minion_data_cache
-    # then the SSE salt-master plugin won't see any grains for those minions.
-    file_client = opts["file_client"]
-    if opts.get("master_type") == "disable" and file_client == "remote":
-        file_client = "local"
-    elif file_client == "local" and opts.get("use_master_when_local"):
-        file_client = "remote"
-
-    ptype = {"remote": RemotePillar, "local": Pillar}.get(file_client, Pillar)
-    # If local pillar and we're caching, run through the cache system first
-    if opts.get("pillar_cache") or opts.get("minion_data_cache"):
-        log.debug("get_pillar using pillar cache with ext: %s", ext)
-        return PillarCache(
-            opts,
-            grains,
-            minion_id,
-            saltenv,
-            ext=ext,
-            functions=funcs,
-            pillar_override=pillar_override,
-            pillarenv=pillarenv,
-            clean_cache=clean_cache,
-            extra_minion_data=extra_minion_data,
-        )
-    return ptype(
+    cached = opts.get("pillar_cache") or opts.get("minion_data_cache")
+    if cached:
+        driver = PillarCache
+    else:
+        driver = RemotePillar if _remote_pillar(opts) else Pillar
+    kwargs = {"clean_cache": clean_cache} if cached else {}
+    return driver(
         opts,
         grains,
         minion_id,
         saltenv,
-        ext,
+        ext=ext,
         functions=funcs,
         pillar_override=pillar_override,
         pillarenv=pillarenv,
         extra_minion_data=extra_minion_data,
+        **kwargs,
     )
 
 
-# TODO: migrate everyone to this one!
 def get_async_pillar(
     opts,
     grains,
@@ -107,39 +87,20 @@ def get_async_pillar(
     """
     Return the correct pillar driver based on the file_client option
     """
-    file_client = opts["file_client"]
-    if opts.get("master_type") == "disable" and file_client == "remote":
-        file_client = "local"
-    elif file_client == "local" and opts.get("use_master_when_local"):
-        file_client = "remote"
-    ptype = {"remote": AsyncRemotePillar, "local": AsyncPillar}.get(
-        file_client, AsyncPillar
-    )
-    if file_client == "remote":
-        # AsyncPillar does not currently support calls to PillarCache
-        # clean_cache is a kwarg for PillarCache
-        return ptype(
-            opts,
-            grains,
-            minion_id,
-            saltenv,
-            ext,
-            functions=funcs,
-            pillar_override=pillar_override,
-            pillarenv=pillarenv,
-            extra_minion_data=extra_minion_data,
-            clean_cache=clean_cache,
-        )
-    return ptype(
+    remote = _remote_pillar(opts)
+    driver = AsyncRemotePillar if remote else AsyncPillar
+    kwargs = {"clean_cache": clean_cache} if remote else {}
+    return driver(
         opts,
         grains,
         minion_id,
         saltenv,
-        ext,
+        ext=ext,
         functions=funcs,
         pillar_override=pillar_override,
         pillarenv=pillarenv,
         extra_minion_data=extra_minion_data,
+        **kwargs,
     )
 
 
@@ -147,6 +108,61 @@ class RemotePillarMixin:
     """
     Common remote pillar functionality
     """
+
+    def __init__(
+        self,
+        opts,
+        grains,
+        minion_id,
+        saltenv,
+        ext=None,
+        functions=None,
+        pillar_override=None,
+        pillarenv=None,
+        extra_minion_data=None,
+        clean_cache=False,
+    ):
+        self.opts = opts
+        self.opts["saltenv"] = saltenv
+        self.ext = ext
+        self.grains = grains
+        self.minion_id = minion_id
+        self.channel = self.channel_type.factory(opts)
+        if pillarenv is not None:
+            self.opts["pillarenv"] = pillarenv
+        self.pillar_override = pillar_override or {}
+        if not isinstance(self.pillar_override, dict):
+            self.pillar_override = {}
+            log.error("Pillar data must be a dictionary")
+        self.extra_minion_data = extra_minion_data or {}
+        if not isinstance(self.extra_minion_data, dict):
+            self.extra_minion_data = {}
+            log.error("Extra minion data must be a dictionary")
+        salt.utils.dictupdate.update(
+            self.extra_minion_data,
+            self.get_ext_pillar_extra_minion_data(opts),
+            recursive_update=True,
+            merge_lists=True,
+        )
+        self._closing = False
+        self.clean_cache = clean_cache
+
+    def _request(self):
+        load = {
+            "id": self.minion_id,
+            "grains": self.grains,
+            "saltenv": self.opts["saltenv"],
+            "pillarenv": self.opts["pillarenv"],
+            "pillar_override": self.pillar_override,
+            "extra_minion_data": self.extra_minion_data,
+            "ver": "2",
+            "cmd": "_pillar",
+        }
+        if self.clean_cache:
+            load["clean_cache"] = self.clean_cache
+        if self.ext:
+            load["ext"] = self.ext
+        return load
 
     def get_ext_pillar_extra_minion_data(self, opts):
         """
@@ -188,14 +204,11 @@ class RemotePillarMixin:
                     recursive_update=True,
                     merge_lists=True,
                 )
-        log.trace("ext_pillar_extra_data = %s", extra_data)
         return extra_data
 
     def validate_return(self, data):
         if not isinstance(data, dict):
-            msg = "Got a bad pillar from master, type {}, expecting dict: {}".format(
-                type(data).__name__, data
-            )
+            msg = f"Expected a pillar dictionary, got {type(data).__name__}"
             log.error(msg)
             # raise an exception! Pillar isn't empty, we can't sync it!
             raise SaltClientError(msg)
@@ -206,62 +219,13 @@ class AsyncRemotePillar(RemotePillarMixin):
     Get the pillar from the master
     """
 
-    def __init__(
-        self,
-        opts,
-        grains,
-        minion_id,
-        saltenv,
-        ext=None,
-        functions=None,
-        pillar_override=None,
-        pillarenv=None,
-        extra_minion_data=None,
-        clean_cache=False,
-    ):
-        self.opts = opts
-        self.opts["saltenv"] = saltenv
-        self.ext = ext
-        self.grains = grains
-        self.minion_id = minion_id
-        self.channel = salt.channel.client.AsyncReqChannel.factory(opts)
-        if pillarenv is not None:
-            self.opts["pillarenv"] = pillarenv
-        self.pillar_override = pillar_override or {}
-        if not isinstance(self.pillar_override, dict):
-            self.pillar_override = {}
-            log.error("Pillar data must be a dictionary")
-        self.extra_minion_data = extra_minion_data or {}
-        if not isinstance(self.extra_minion_data, dict):
-            self.extra_minion_data = {}
-            log.error("Extra minion data must be a dictionary")
-        salt.utils.dictupdate.update(
-            self.extra_minion_data,
-            self.get_ext_pillar_extra_minion_data(opts),
-            recursive_update=True,
-            merge_lists=True,
-        )
-        self._closing = False
-        self.clean_cache = clean_cache
+    channel_type = salt.channel.client.AsyncReqChannel
 
     async def compile_pillar(self):
         """
         Return a future which will contain the pillar data from the master
         """
-        load = {
-            "id": self.minion_id,
-            "grains": self.grains,
-            "saltenv": self.opts["saltenv"],
-            "pillarenv": self.opts["pillarenv"],
-            "pillar_override": self.pillar_override,
-            "extra_minion_data": self.extra_minion_data,
-            "ver": "2",
-            "cmd": "_pillar",
-        }
-        if self.clean_cache:
-            load["clean_cache"] = self.clean_cache
-        if self.ext:
-            load["ext"] = self.ext
+        load = self._request()
         start = time.monotonic()
         try:
             ret_pillar = await self.channel.crypted_transfer_decode_dictentry(
@@ -291,8 +255,7 @@ class AsyncRemotePillar(RemotePillarMixin):
             log.exception("Exception getting pillar:")
             raise SaltClientError("Exception getting pillar.")
         self.validate_return(ret_pillar)
-        ret_pillar = salt.utils.secret.hide(ret_pillar)
-        return ret_pillar
+        return salt.utils.secret.hide(ret_pillar)
 
     async def aclose(self):
         """Async-aware teardown.
@@ -359,59 +322,13 @@ class RemotePillar(RemotePillarMixin):
     Get the pillar from the master
     """
 
-    def __init__(
-        self,
-        opts,
-        grains,
-        minion_id,
-        saltenv,
-        ext=None,
-        functions=None,
-        pillar_override=None,
-        pillarenv=None,
-        extra_minion_data=None,
-    ):
-        self.opts = opts
-        self.opts["saltenv"] = saltenv
-        self.ext = ext
-        self.grains = grains
-        self.minion_id = minion_id
-        self.channel = salt.channel.client.ReqChannel.factory(opts)
-        if pillarenv is not None:
-            self.opts["pillarenv"] = pillarenv
-        self.pillar_override = pillar_override or {}
-        if not isinstance(self.pillar_override, dict):
-            self.pillar_override = {}
-            log.error("Pillar data must be a dictionary")
-        self.extra_minion_data = extra_minion_data or {}
-        if not isinstance(self.extra_minion_data, dict):
-            self.extra_minion_data = {}
-            log.error("Extra minion data must be a dictionary")
-        salt.utils.dictupdate.update(
-            self.extra_minion_data,
-            self.get_ext_pillar_extra_minion_data(opts),
-            recursive_update=True,
-            merge_lists=True,
-        )
-        self._closing = False
+    channel_type = salt.channel.client.ReqChannel
 
     def compile_pillar(self):
         """
         Return the pillar data from the master
         """
-        load = {
-            "id": self.minion_id,
-            "grains": self.grains,
-            "saltenv": self.opts["saltenv"],
-            "pillarenv": self.opts["pillarenv"],
-            "pillar_override": self.pillar_override,
-            "extra_minion_data": self.extra_minion_data,
-            "ver": "2",
-            "cmd": "_pillar",
-        }
-        if self.ext:
-            load["ext"] = self.ext
-
+        load = self._request()
         start = time.monotonic()
         try:
             ret_pillar = self.channel.crypted_transfer_decode_dictentry(
@@ -664,7 +581,6 @@ class Pillar:
                 )
                 opts["pillar_roots"].pop("__env__")
         return opts
-
 
     def get_tops(self):
         """
@@ -1418,9 +1334,7 @@ class Pillar:
 # TODO: actually migrate from Pillar to AsyncPillar to allow for futures in
 # ext_pillar etc.
 class AsyncPillar(Pillar):
-    async def compile_pillar(
-        self, ext=True
-    ):  # pylint: disable=invalid-overridden-method
+    async def compile_pillar(self, ext=True):  # pylint: disable=invalid-overridden-method
         ret = super().compile_pillar(ext=ext)
         return ret
 
@@ -1450,7 +1364,7 @@ class PillarCache(Pillar):
         super().__init__(*args, **kwargs)
         self.clean_cache = clean_cache
         self.pillar_override = pillar_override or {}
-        self.cache = salt.cache.factory(
+        self.cache = salt.cache.Cache(
             self.opts,
             driver=self.opts["pillar.cache_driver"],
             expires=self.opts["pillar_cache_ttl"],

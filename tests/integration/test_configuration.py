@@ -28,6 +28,7 @@ def test_epoch():
     [
         {"file_roots": {"dev": ["/unused"]}},
         {"multimaster": True},
+        {"master_tops": {"fixture": {}}},
         {"cluster_id": "demo"},
         {"beacons": {"demo": {}}},
         {"engines": ["demo"]},

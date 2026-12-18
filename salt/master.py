@@ -95,7 +95,7 @@ class _ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
     the task's context).  That means anything the AES/ClearFuncs handlers
     offload with ``run_in_executor(None, sync_impl, ...)`` runs with an
     empty :data:`salt.utils.ctx.request_ctxvar`, and the logging enrichers
-    in :mod:`salt._logging.impl` cannot annotate the record with the JID /
+    in :mod:`salt._logging` cannot annotate the record with the JID /
     minion id set by ``MWorker._handle_aes``.
 
     Installing an instance of this class as the loop's default executor
@@ -107,8 +107,6 @@ class _ContextThreadPoolExecutor(concurrent.futures.ThreadPoolExecutor):
     def submit(self, fn, /, *args, **kwargs):
         ctx = contextvars.copy_context()
         return super().submit(ctx.run, fn, *args, **kwargs)
-
-
 
 
 class SMaster:
@@ -270,7 +268,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         self.schedule = salt.utils.schedule.Schedule(
             self.opts, runner_client.functions_dict(), returners=self.returners
         )
-        self.ckminions = salt.utils.minions.CkMinions.factory(self.opts)
+        self.ckminions = salt.utils.minions.CkMinions(self.opts)
         # Make Event bus for firing
         self.event = salt.utils.event.get_master_event(
             self.opts, self.opts["sock_dir"], listen=False
@@ -319,15 +317,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
         # Load the presence data from the cache on disk so a Maintenance process
         # restart does not cause spurious "new" presence events for already-connected
         # minions.
-        presence_cache = salt.utils.cache.CacheFactory.factory(
-            "disk",
-            3600,
-            minion_cache_path=os.path.join(self.opts["cachedir"], "presence-data"),
-        )
-        try:
-            old_present = set(presence_cache["present"])
-        except KeyError:
-            old_present = set()
+        old_present = salt.utils.cache.load_presence(self.opts["cachedir"])
         while time.time() - start < self.restart_interval:
             log.trace("Running maintenance routines")
             if not last or (now - last) >= self.loop_interval:
@@ -464,12 +454,7 @@ class Maintenance(salt.utils.process.SignalHandlingProcess):
             old_present.update(present)
             # Persist the presence list so a Maintenance restart can seed
             # old_present without triggering spurious "new" events.
-            presence_cache = salt.utils.cache.CacheFactory.factory(
-                "disk",
-                3600,
-                minion_cache_path=os.path.join(self.opts["cachedir"], "presence-data"),
-            )
-            presence_cache["present"] = list(present)
+            salt.utils.cache.save_presence(self.opts["cachedir"], present)
 
     def handle_batch_jobs(self):
         """
@@ -1663,7 +1648,6 @@ class AESFuncs(TransportMethods):
 
     expose_methods = (
         "verify_minion",
-        "_master_tops",
         "_master_opts",
         "_mine_get",
         "_mine",
@@ -1710,7 +1694,7 @@ class AESFuncs(TransportMethods):
         self.event = salt.utils.event.get_master_event(
             self.opts, self.opts["sock_dir"], listen=False
         )
-        self.ckminions = salt.utils.minions.CkMinions.factory(opts)
+        self.ckminions = salt.utils.minions.CkMinions(opts)
         # Make a client
         self.local = salt.client.get_local_client(self.opts["conf_file"])
         # Create the master minion to access the external job cache
@@ -1944,11 +1928,6 @@ class AESFuncs(TransportMethods):
     def verify_minion(self, id_, token):
         return self.__verify_minion(id_, token)
 
-    def _master_tops(self, load):
-        load = self.__verify_load(load, ("id",))
-        if load is False:
-            return {}
-        return self.masterapi._master_tops(load, skip_verify=True)
 
     def _master_opts(self, load):
         mopts = {}
@@ -2337,7 +2316,7 @@ class AuthFuncs(TransportMethods):
             self.ckminions = None
         else:
             self.cache_cli = False
-            self.ckminions = salt.utils.minions.CkMinions.factory(self.opts)
+            self.ckminions = salt.utils.minions.CkMinions(self.opts)
 
     @property
     def aes_key(self):
@@ -2952,7 +2931,7 @@ class ClearFuncs(TransportMethods):
         # Make a client
         self.local = salt.client.get_local_client(self.opts["conf_file"])
         # Make an minion checker object
-        self.ckminions = salt.utils.minions.CkMinions.factory(opts)
+        self.ckminions = salt.utils.minions.CkMinions(opts)
         # Make an Auth object
         self.loadauth = salt.auth.LoadAuth(opts)
         # Stand up the master Minion to access returner data

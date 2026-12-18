@@ -76,7 +76,7 @@ def _resource_ids_from_minion_grains_cache(opts, minion_id):
     if not opts.get("minion_data_cache"):
         return []
     try:
-        cache = salt.cache.factory(opts)
+        cache = salt.cache.Cache(opts)
         if not cache.contains("grains", minion_id):
             return []
         grains = cache.fetch("grains", minion_id) or {}
@@ -120,7 +120,7 @@ def _iter_failed_missing_returns(opts, found, missing_root_ids):
     (``salt_resources``) so offline minions still expand to their last-known
     resource rows.
     """
-    ck = salt.utils.minions.CkMinions.factory(opts)
+    ck = salt.utils.minions.CkMinions(opts)
     reported = set()
     missing_set = set(missing_root_ids)
     try:
@@ -585,7 +585,7 @@ class LocalClient:
         return self._check_pub_data(pub_data, listen=listen)
 
     def gather_minions(self, tgt, expr_form):
-        _res = salt.utils.minions.CkMinions.factory(self.opts).check_minions(
+        _res = salt.utils.minions.CkMinions(self.opts).check_minions(
             tgt, tgt_type=expr_form
         )
         return _res["minions"]
@@ -1423,7 +1423,7 @@ class LocalClient:
                 # print a misleading "No minions matched" message.
                 pending = minions - found
                 accepted_minions = set(
-                    salt.utils.minions.CkMinions.factory(self.opts)._pki_minions()
+                    salt.utils.minions.CkMinions(self.opts)._pki_minions()
                 )
                 minion_pending = list(pending & accepted_minions)
                 jinfo = (
@@ -1851,12 +1851,12 @@ class LocalClient:
                 # CLI drop the row on :func:`~salt.cli.salt.Salt._format_ret` KeyError.
                 if min_ret.get("failed"):
                     if connected_minions is None:
-                        connected_minions = salt.utils.minions.CkMinions.factory(
+                        connected_minions = salt.utils.minions.CkMinions(
                             self.opts
                         ).connected_ids()
                     if (
                         self.opts["minion_data_cache"]
-                        and salt.cache.factory(self.opts).contains("grains", id_)
+                        and salt.cache.Cache(self.opts).contains("grains", id_)
                         and connected_minions
                         and id_ not in connected_minions
                     ):
