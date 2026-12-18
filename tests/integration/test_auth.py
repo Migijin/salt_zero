@@ -66,3 +66,15 @@ def test_expired_token_is_removed(options):
         retained = token in auth.list_tokens()
         assert not expired
         assert not retained
+
+
+@pytest.mark.differential
+@pytest.mark.parametrize(
+    "target",
+    ["P@os:^Debian$ and not two", "G@os:Debian and not ( two or missing )"],
+    ids=["grain-regex", "negative-group"],
+)
+def test_negative_compound_target(target, call, client):
+    assert client.cmd(target, "test.ping", tgt_type="compound", timeout=30) == {
+        "one": True
+    }

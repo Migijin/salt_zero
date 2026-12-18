@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import salt.config
-import salt.fileserver.roots as roots
+from salt.fileserver import roots
 
 
 def test_simultaneous_first_list(tmp_path, monkeypatch):

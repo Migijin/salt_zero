@@ -97,7 +97,14 @@ def states(root):
     for path in (states, pillar):
         path.mkdir()
     (pillar / "top.sls").write_text("base:\n  'one':\n    - private\n")
-    (pillar / "private.sls").write_text("marker: synthetic\n")
+    (pillar / "private.sls").write_text(
+        "include:\n  - assigned\nmarker: synthetic\ncontract:\n  enabled: true\n"
+    )
+    (pillar / "assigned.sls").write_text(
+        "{% if grains['os_family'] == 'Debian' %}\n"
+        "contract:\n  owner: {{ grains['id'] }}\n  names: [first, second]\n"
+        "{% endif %}\n"
+    )
     (states / "top.sls").write_text("include:\n  - assignments\n")
     (states / "assignments.sls").write_text("base:\n  '*':\n    - example\n")
     target = root / "output"
