@@ -39,14 +39,19 @@ def modules(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["policy", "client"])
-def test_tailscale_reconciliation(kind, tmp_path, sources, opts):
-    base = tmp_path / kind
-    states = base / "states"
-    states.mkdir(parents=True)
-    (states / "tailscale.py").write_text(
-        'from salt.exceptions import CommandExecutionError\n__virtualname__ = "tailscale"\n'
-        + sources[kind]
-    )
+def test_tailscale_reconciliation(kind, extension_package, sources, opts):
+    for provider, base in (
+        ("client", extension_package),
+        ("policy", extension_package / "resources" / "policy"),
+    ):
+        states = base / "states"
+        states.mkdir(parents=True)
+        (states / "tailscale.py").write_text(
+            'from salt.exceptions import CommandExecutionError\n__virtualname__ = "tailscale"\n'
+            + sources[provider]
+        )
+    if kind == "policy":
+        opts["resource_type"] = "policy"
     effects = []
 
     def reconcile(test):
@@ -71,14 +76,16 @@ def test_tailscale_reconciliation(kind, tmp_path, sources, opts):
     }
     for phase in ("preview", "apply", "repeat"):
         dry = phase == "preview"
-        config = dict(opts, extension_modules=str(base), test=dry)
+        config = dict(opts, test=dry)
         loaded = salt.loader.states(
             config, functions, {}, {}, loaded_base_name=f"contract.{kind}.{phase}"
         )
         if kind == "policy":
+            assert "tailscale.enrolled" not in loaded
             change = loaded["tailscale.policy_managed"]("fixture")
             drift = loaded["tailscale.dns_managed"]("fixture")
         else:
+            assert "tailscale.policy_managed" not in loaded
             change = loaded["tailscale.enrolled"]("fixture", "/fixture")
             drift = loaded["tailscale.serve_managed"]("fixture")
         assert drift["result"] is (None if dry else False)

@@ -270,3 +270,27 @@ def call(client, options, wait_for):
     keys.accept(match="two")
     wait_for(lambda: call("two", "test.ping") == {"two": True})
     return call
+
+
+@pytest.fixture
+def extension_package(tmp_path, monkeypatch):
+    """Expose an installed-layout package through real metadata discovery."""
+    import salt.utils.entrypoints
+
+    package = tmp_path / "contract_extension"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    metadata = tmp_path / "contract_extension-1.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: contract-extension\nVersion: 1\n")
+    (metadata / "entry_points.txt").write_text(
+        "[salt.loader]\ncontract = contract_extension\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    clear = salt.utils.entrypoints.iter_entry_points.__wrapped__.cache_clear
+    clear()
+    try:
+        yield package
+    finally:
+        clear()
+        sys.modules.pop(package.name, None)
