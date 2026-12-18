@@ -235,6 +235,13 @@ volume:
 @pytest.mark.disposable
 def test_service_watch_restart_and_stop(apply, tmp_path):
     script = Path("/etc/init.d/zfixture")
+    script.parent.mkdir(exist_ok=True)
+    # The minimal image has no boot runlevel. Exercise the provider's
+    # documented container fallback while using the real Debian service CLI.
+    runlevel = Path("/usr/local/bin/runlevel")
+    with runlevel.open("x") as stream:
+        stream.write("#!/bin/sh\necho unknown\n")
+    runlevel.chmod(0o755)
     log = tmp_path / "actions"
     pid = tmp_path / "pid"
     # Disposable SysV script controlling a real long-running process.

@@ -19,7 +19,9 @@ def test_minion_reconnects_with_accepted_key(children, call, options, wait_for):
     process.wait(timeout=30)
     try:
         assert call("one", "test.ping") == {"one": True}
-        assert call("two", "test.ping") == {}
+        offline = call("two", "test.ping")
+        assert set(offline) == {"two"}
+        assert offline["two"].startswith("Minion did not return. [No response]")
     finally:
         children[2] = subprocess.Popen(
             process.args,
