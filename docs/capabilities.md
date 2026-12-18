@@ -134,3 +134,90 @@ Systemd, Debian service and Ubuntu fallback dispatch remain. Extension sync
 accepts base and single-element base collections, defaults to base and rejects
 other environments before cache changes. Enabled reactor, engine, beacon,
 Thorium root and multi-master options are configuration errors.
+
+## Z40 reachability review
+
+The [integration contract](integration-coverage.md) distinguishes top assignments,
+reachable source, controlled replay and observed execution. No production rendering
+or endpoint queries inform these counts.
+
+* The read-only walk followed resolved directories once per tree. It counted
+  88 UTF-8 files and 22 binary assets in the state tree, 38 pillar files and
+  1,045 UTF-8 files plus one binary in the checkout tree. Exclusions include
+  VCS directories, key material, environment directories and caches. Thirteen
+  configuration inputs were readable. Two paths were inaccessible. The
+  configured base has 14 file roots and one pillar root.
+* Safe YAML parsing of the two static tops found 14 state target groups with
+  27 distinct direct assignments and 12 pillar groups with 29. Literal SLS
+  include traversal in root order reached 45 distinct state files, including
+  18 checkout files. It found 26 literal include edges. The 45 files contain
+  133 Jinja conditionals, 16 loops, 12 from-imports and 113 calls. The scan
+  resolved 28 pillar assignments with five conditionals and seven calls.
+  One pillar assignment still needs private resolution. A reachable file
+  can contain dormant branches. Counts are source observations.
+* Across reusable checkout templates the parser found 846 conditionals,
+  193 loops, 189 from-imports, 15 template includes and 864 calls. Thirteen
+  templates failed vanilla Jinja parsing. Three checkout Python files
+  failed Python 3 parsing. The wider state tree has 60 conditionals, 14
+  loops and 103 calls. These populations overlap the assignment graph.
+* The computed `salt[...query_method]` resolves via the checkout map to
+  C → config.get, G → grains.get and I → pillar.get. The unqualified YAML
+  branch is separate. The dynamic fixture uses all three lookups.
+  Literal indexed calls in the assigned closure include cmd.retcode,
+  file.file_exists, file.gid_to_group, pillar.get, service.available,
+  sys.list_functions, test.exception and user.info. Direct module.run
+  usage includes uv_tool_pkg.install. Checkout targets such as
+  pkg.refresh_db, pkg.mod_repo, service.restart, winrepo.update_git_repos,
+  file.rename, git.checkout and user.chshell require branch evidence.
+* State top selectors include G@, P@ and T@, three compound and three grain
+  match clauses. Pillar top includes two grain and one compound match clause.
+  Resource host and policy overlays dispatch different Tailscale state
+  implementations. Discovery and enrollment must remain isolated per owner.
+  Keep the [grain allowlist](grains.md). No private identifiers or values
+  are needed to describe these dependencies.
+
+### Argument evidence
+
+Each row aggregates literal two-space state declarations in the 45-file
+closure. Each dot separates distinct combinations of recognized argument
+names. A dash means no recognized key in the immediate argument lines.
+The 102 projections across 32 functions omit values, template-generated
+keys, differently indented blocks and private arguments. This is a lower
+bound, separate from the wider compatibility list above. In particular,
+macpackage.installed and test.show_notification need branch and provider
+verification. No site-specific names or contents are retained.
+
+| State | Observed argument projections |
+|---|---|
+| chocolatey.installed | — |
+| chocolatey.uninstalled | — |
+| cmd.run | name, onchanges · name, onchanges, order · name, onchanges, require · name, onchanges, require, runas, shell · name, onchanges, require_in · name, onchanges, runas, shell · name, onlyif, require · name, require, runas, unless · name, require, unless · name, unless |
+| file.absent | force, name · name · name, require, watch_in · name, watch_in |
+| file.directory | — · group, makedirs, mode, name, user · group, makedirs, name, onlyif, recurse, require, require_in, user · group, mode, name, user · group, mode, unless, user · group, name, require, user · group, name, user · group, names, recurse, require, user · group, names, recurse, user · makedirs, mode · makedirs, require_in |
+| file.exists | name |
+| file.managed | — · contents, group, makedirs, mode, name, require, user · contents, group, makedirs, mode, name, user · contents, group, makedirs, mode, user · contents, group, mode, name, require, user · contents, group, mode, name, user · contents, name, order · context, group, mode, name, onlyif, source, template, user · context, group, mode, name, source, template, user · context, group, mode, order, require, source, template, user, watch_in · defaults, group, makedirs, mode, require, source, template, user · group, makedirs, mode, name, source, user · group, mode, name, replace, user · group, mode, name, require, source, user · group, mode, name, require_in, source, unless, user · group, mode, name, source, template, user · group, mode, name, source, template, user, watch_in · group, mode, order, require, source, user · name, onlyif, require_in, source, watch_in · name, require_in, source · name, source |
+| file.recurse | context, name, source, template · name, source · name, source, template |
+| file.replace | name, pattern, repl · name, pattern, repl, require |
+| file.symlink | force, require, require_in |
+| git.config_set | name, onlyif, require, require_in, user |
+| git.latest | name, onlyif, require, require_in, user · name, require, require_in |
+| group.present | name |
+| macpackage.installed | force, name, onchanges_in, require_in, unless |
+| module.run | name · name, onlyif, shell |
+| moosefs.client_usable | name |
+| mount.fstab_present | mount, name, require |
+| mount.mounted | fstype, name, opts, persist, require |
+| pkg.installed | name · name, require_in, version · name, require_in, version, watch_in · name, require_in, watch_in · name, version · pkgs · pkgs, require_in · require · require_in |
+| pkg.latest | name · name, require · pkgs |
+| pkg.uptodate | refresh · refresh, require, user · refresh, user |
+| pkgrepo.managed | file, name, refresh, require |
+| service.dead | enable · enable, name, require |
+| service.running | enable · enable, name · enable, name, require · enable, name, require, watch · enable, watch |
+| tailscale.dns_managed | — |
+| tailscale.enrolled | require |
+| tailscale.policy_managed | — |
+| tailscale.serve_managed | require |
+| test.fail_without_changes | name |
+| test.nop | — · name · name, require · name, require, require_in |
+| test.show_notification | — · name |
+| user.present | name, require · name, require, shell · shell |
