@@ -2,6 +2,7 @@
 
 import grp
 import json
+import os
 import pwd
 import stat
 import subprocess
@@ -197,8 +198,14 @@ repository:
 
 @pytest.mark.mount_namespace
 def test_tmpfs_mount_persistence_and_removal(apply, tmp_path):
-    # Only proceed as root mapped from the image's unprivileged user.
-    assert Path("/proc/self/uid_map").read_text().split() == ["0", "65534", "1"]
+    # The test must be inside a separate mount namespace from Docker init.
+    assert not Path("/proc/1/ns/mnt").samefile("/proc/self/ns/mnt")
+    assert os.statvfs("/").f_flag & os.ST_RDONLY
+    assert Path("/tmp").is_mount() and tmp_path.resolve().is_relative_to("/tmp")
+    assert not any(
+        "shared:" in line
+        for line in Path("/proc/self/mountinfo").read_text().splitlines()
+    )
     target = tmp_path / "data"
     target.mkdir()
     table = tmp_path / "fstab"
