@@ -17,7 +17,6 @@ jobs:
           path: .reference
           sparse-checkout: salt
       - run: docker build --build-context reference=.reference -f tests/Dockerfile -t reduced-salt .
-      - run: docker run --rm --network none --init reduced-salt
       - name: Exercise disposable Debian providers on separate writable layers
         run: |
           for runtime in reference candidate; do
@@ -33,3 +32,4 @@ jobs:
               -e Z40_DISPOSABLE=mount_namespace --entrypoint unshare reduced-salt \
               --user --map-root-user --mount python -m pytest -m mount_namespace
           done
+      - run: docker run --rm --network none --init reduced-salt
