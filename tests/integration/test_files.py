@@ -130,3 +130,77 @@ cleanup:
             for name, item in sorted(items.items())
         ]
     compare(observations)
+
+
+def test_account_requisites_and_inherited_directory_attributes(
+    root, states, call, user, compare
+):
+    area = root / "owned"
+    # Reuse the image account. No database or home directory writes are needed.
+    (states / "owned.sls").write_text(
+        """
+primary:
+  group.present:
+    - name: nogroup
+owner:
+  user.present:
+    - name: USER
+    - shell: /usr/sbin/nologin
+    - createhome: false
+    - require:
+      - group: primary
+parent:
+  file.directory:
+    - name: ROOT
+    - user: USER
+    - group: nogroup
+    - mode: '0750'
+    - require:
+      - user: owner
+children:
+  file.directory:
+    - names:
+      - ROOT/a
+      - ROOT/b
+    - use:
+      - file: parent
+    - require:
+      - file: parent
+reload:
+  test.succeed_without_changes:
+    - watch:
+      - file: children
+""".replace("ROOT", str(area)).replace("USER", user)
+    )
+    observed = {}
+    for phase in ("preview", "apply", "repeat"):
+        result = call("one", "state.sls", "owned", test=phase == "preview")["one"]
+        assert isinstance(result, dict) and len(result) == 6, result
+        items = sorted(result.values(), key=lambda item: item["__run_num__"])
+        assert [item["__id__"] for item in items] == [
+            "primary",
+            "owner",
+            "parent",
+            "children",
+            "children",
+            "reload",
+        ]
+        assert all(item["result"] is True and not item["changes"] for item in items[:2])
+        observed[phase] = [
+            [item["name"], item["result"], bool(item["changes"])] for item in items
+        ]
+        if phase == "preview":
+            assert items[2]["result"] is None
+            assert all(item["result"] is not False for item in items)
+            assert not area.exists()
+            continue
+        assert all(item["result"] is True for item in items), items
+        assert all(bool(item["changes"]) == (phase == "apply") for item in items[2:]), (
+            items
+        )
+        for path in (area, area / "a", area / "b"):
+            info = path.stat()
+            assert stat.S_ISDIR(info.st_mode)
+            assert stat.S_IMODE(info.st_mode) == 0o750
+            assert (info.st_uid, info.st_gid) == (os.getuid(), os.getgid())
+    compare(observed)
