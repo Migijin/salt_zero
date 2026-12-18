@@ -103,6 +103,8 @@ def states(root):
     (pillar / "assigned.sls").write_text(
         "{% if grains['os_family'] == 'Debian' %}\n"
         "contract:\n  owner: {{ grains['id'] }}\n  names: [first, second]\n"
+        "  profiles:\n    base:\n      groups:\n        - rules:\n"
+        "            - match:\n                ports: [80, 443]\n"
         "{% endif %}\n"
     )
     (states / "top.sls").write_text("include:\n  - assignments\n")
@@ -174,12 +176,18 @@ def start_daemons(root, children, extensions, states, pillar, user):
                 module_dirs=[str(extensions)],
                 mine_functions={"grains.get": ["os"]},
                 schedule={
+                    "inventory": {
+                        "function": "mine.update",
+                        "kwargs": {"mine_functions": {"network.fqdns": []}},
+                        "seconds": 15,
+                        "return_job": False,
+                    },
                     "marker": {
                         "function": "file.touch",
                         "args": [str(directory / "ran")],
                         "seconds": 5,
                         "return_job": False,
-                    }
+                    },
                 },
                 master="127.0.0.1",
                 master_port=24506,

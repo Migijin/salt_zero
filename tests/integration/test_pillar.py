@@ -14,7 +14,17 @@ def test_nested_pillar_compilation(call, compare):
     assert set(result) == {"one", "two"}
     assert all("_errors" not in values for values in result.values())
     expected = {"enabled": True, "names": ["first", "second"], "owner": "one"}
+    expected["profiles"] = {
+        "base": {"groups": [{"rules": [{"match": {"ports": [80, 443]}}]}]}
+    }
     assert result["one"]["contract"] == expected
+    assert call(
+        "*",
+        "pillar.get",
+        "contract:profiles:base:groups:0:rules:0:match:ports:1",
+        "absent",
+        unmask=True,
+    ) == {"one": 443, "two": "absent"}
     assert "contract" not in result["two"]
     assert call("*", "pillar.get", "contract:names:1", "absent", unmask=True) == {
         "one": "second",

@@ -60,6 +60,7 @@ setting:
     - name: contract.flag
     - value: configured
     - repo: {target}
+    - onlyif: test -d {target}/.git
 """)
     observations = {}
     for phase in ("preview", "apply", "repeat", "update"):

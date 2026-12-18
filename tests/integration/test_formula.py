@@ -11,7 +11,6 @@ pytestmark = pytest.mark.differential
 def test_generated_includes_and_notification(states, call, compare, user):
     (states / "generated.sls").write_text(
         """
-{% set account = salt['user.info']('USER') %}
 {% set names = salt['pillar.get']('contract:names', []) %}
 {% if names and salt['file.file_exists']('/bin/sh') and 'cmd.retcode' in salt['sys.list_functions']('cmd') and salt['cmd.retcode']('true') == 0 %}
 include:
@@ -23,7 +22,7 @@ fallback:
   test.show_notification:
     - text: Unassigned
 {% endif %}
-""".replace("USER", user)
+"""
     )
     for name in ("first", "second"):
         (states / f"branch_{name}.sls").write_text(
