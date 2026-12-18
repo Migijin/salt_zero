@@ -18,6 +18,10 @@ def test_concurrent_nested_dispatch_and_targeted_refresh(
     (synced / "probe.py").write_text(
         'def lookup(): return [__grains__["id"], __salt__["sample_alias.read"](), 1]\n'
     )
+    # Establish fileserver visibility before the two workers sync concurrently.
+    # This also initializes the roots list directory on a cold master.
+    listing = call("one", "cp.list_master", prefix="_modules/")
+    assert "_modules/probe.py" in listing["one"], listing
     synced_modules = call("*", "saltutil.sync_modules", refresh=True)
     assert set(synced_modules) == {"one", "two"}, synced_modules
     assert all("modules.probe" in modules for modules in synced_modules.values()), (

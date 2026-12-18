@@ -185,6 +185,12 @@ The comparison uses the older API only for the installed source.
   The fixture sets fileserver_list_cache_time to zero for immediate
   publication and asserts the returned module name, nested dispatch and
   reload isolation. Production cache expiry and refresh races remain open.
+* [Run 50149863206](https://github.com/Migijin/salt_zero/actions/runs/50149863206)
+  exposed a separate cold-start race. Two workers tried to create the roots
+  file-list directory and one returned an empty sync result. X1 now checks
+  that cp.list_master exposes the published module before the simultaneous
+  sync. This initializes the directory independently of test order. The
+  runtime race on simultaneous first access remains open.
 * Rejected credentials and the intentionally failed state emit errors.
   Other warnings include optional reference returners, deprecated client
   configuration fallback and pending tasks or unclosed clients at exit.
