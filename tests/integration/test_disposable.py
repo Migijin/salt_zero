@@ -108,7 +108,7 @@ owned:
 
 
 @pytest.mark.disposable
-def test_local_deb_lifecycle(apply):
+def test_local_deb_lifecycle(apply, tmp_path):
     repo = Path("/tmp/contract-debs")
     repo.mkdir(mode=0o755)
     control = repo / "build/DEBIAN"
@@ -119,9 +119,40 @@ def test_local_deb_lifecycle(apply):
     # Restrict apt itself, including Salt's subprocesses, to the private repository.
     with Path("/etc/apt/apt.conf.d/99contract").open("x") as stream:
         stream.write(
-            'Dir::Etc::sourcelist "/tmp/contract-debs/local.list";\nDir::Etc::sourceparts "-";\n'
+            'Dir::Etc::sourcelist "/etc/apt/sources.list.d/contract.list";\nDir::Etc::sourceparts "-";\n'
         )
-    (repo / "local.list").write_text(f"deb [trusted=yes] file:{repo} ./\n")
+    home = tmp_path / "gnupg"
+    home.mkdir(mode=0o700)
+    gpg = ["gpg", "--batch", "--homedir", str(home)]
+    subprocess.run(
+        [
+            *gpg,
+            "--passphrase",
+            "",
+            "--quick-gen-key",
+            "Fixture <test@example.invalid>",
+            "ed25519",
+            "sign",
+            "1d",
+        ],
+        check=True,
+    )
+    key = repo / "key.gpg"
+    key.write_bytes(subprocess.check_output([*gpg, "--export"]))
+    source = Path("/etc/apt/sources.list.d/contract.list")
+    entry = f"deb [signed-by={key}] file:{repo} ./"
+    config = f"""
+repository:
+  pkgrepo.managed:
+    - name: '{entry}'
+    - file: {source}
+    - refresh: false
+"""
+    assert apply(config, True)["repository"]["result"] is None
+    assert not source.exists()
+    assert apply(config)["repository"]["changes"]
+    assert source.read_text().split() == entry.split()
+    assert not apply(config)["repository"]["changes"]
     for version in ("1.0", "2.0"):
         (control / "control").write_text(
             f"Package: zfixture\nVersion: {version}\nArchitecture: all\nMaintainer: Test <test@example.invalid>\nDescription: fixture\n"
@@ -134,7 +165,20 @@ def test_local_deb_lifecycle(apply):
         )
         index = subprocess.check_output(["dpkg-scanpackages", "."], cwd=repo)
         (repo / "Packages").write_bytes(index)
-        subprocess.run(["apt-get", "update"], check=True, timeout=60)
+        release = subprocess.check_output(["apt-ftparchive", "release", "."], cwd=repo)
+        (repo / "Release").write_bytes(release)
+        update = ["apt-get", "--error-on=any", "update"]
+        if version == "1.0":
+            unsigned = subprocess.run(
+                update, check=False, capture_output=True, timeout=60
+            )
+            assert unsigned.returncode != 0 and b"not signed" in unsigned.stderr
+        subprocess.run(
+            [*gpg, "--yes", "--clearsign", "--output", "InRelease", "Release"],
+            cwd=repo,
+            check=True,
+        )
+        subprocess.run(update, check=True, timeout=60)
         sls = f"zfixture:\n  pkg.installed:\n    - version: '{version}'\n    - refresh: false\n"
         assert apply(sls, True)["zfixture"]["result"] is None
         if version == "1.0":
