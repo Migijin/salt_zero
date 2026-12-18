@@ -182,3 +182,14 @@ interpreter before the candidate. Test-scoped comparisons preserve both
 observations previously named `apply`. The [coverage ledger](docs/integration-coverage.md)
 records the private replay procedure, selection commands and remaining gaps.
 This test refactor leaves Z40 open and does not authorize migration.
+
+### Z40 follow-up after PR #8
+
+The [ledger](docs/integration-coverage.md) records the cold roots race
+reproduction and fix, restored notification state, entry-point discovery,
+resource overlays, concurrent jobs, nested pillar, PAM authorization,
+events, scheduled inventory and additional provider cases. Hosted Debian
+passed 75 cases at ccf3499daf. Both offline upgrade cases and all five
+private cases passed locally on each runtime. The unguarded Git preview
+baseline failure, unknown activation, privileged changes and native platform
+gaps remain open. No exceptions or migration approval are implied.

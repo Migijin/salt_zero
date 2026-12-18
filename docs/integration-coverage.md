@@ -65,9 +65,22 @@ actual Salt code at the boundary named in the row.
 | F1 | [operations.sls](../tests/integration/test_files.py) | C/G/I dynamic dispatch, grains.filter_by, conditional test.nop, require_in, require, onlyif, unless and onchanges. Directory, serialized file, symlink and shell effect occur in order once. | Real | Pass | Pass |
 | F2 | [update.sls](../tests/integration/test_files.py) | file.exists and file.replace gate file.absent. Preview preserves both files and second application reports no changes. | Real | Pass | Pass |
 | S2 | [service lifecycle](../tests/integration/test_service.py) | running with enable and dead with disable each cause exactly two backend calls. Dry and repeated runs cause zero. Compare stock state returns and transition order. | Simulated init, real state loader | Pass | Pass |
+| C1 | [first roots listing](../tests/integration/test_fileserver.py) | A barrier puts both callers past the absent-directory check. Both receive the file. An occupied path stays intact and logs an error. | Real files and lock, synchronized worker threads | Known race, candidate regression only | Pass |
+| X2 | [entry point and per-type dispatch](../tests/integration/test_resources.py) | Discover package metadata, select an overlay over the host module, deny stock and other-type functions, call the owner explicitly. Nested calls retain separate identities while overlapping in one loader. | Real metadata and loader, synthetic package and injected contexts | Pass | Pass |
+| P2 | [compiled pillar](../tests/integration/test_pillar.py) | Grain-gated include merges sibling values. Nested list indexing returns integer 443 on one minion, fallback on the other. Check fresh compilation for errors. | Real compiler, synthetic shape | Pass | Pass |
+| P3 | [concurrent states](../tests/integration/test_pillar.py) | Two independent clients submit concurrent SLS jobs to one minion. A bounded shell rendezvous forces overlap. Require the peer marker, check both outputs and verify no job override persists. | Real jobs and files | Pass | Pass |
+| A4 | [compound targeting and external authorization](../tests/integration/test_auth.py) | P@ grain regex and grouped exclusions select one minion. PAM group grants only one function on one target. Reject wrong password, wrong target and wrong function. | Real publish and system group, pam_exec fixture | Pass | Pass |
+| S3 | [inventory and events](../tests/integration/test_execution.py) | Scheduled mine.update publishes network.fqdns for cross-minion retrieval. A tagged minion event reaches a master subscriber with the sender and payload intact. | Real scheduler and bus, loopback-only inventory | Pass | Pass |
+| H3 | [generated includes](../tests/integration/test_formula.py) | Jinja selects two SLS files or fallback via nested pillar, file.file_exists, sys.list_functions and cmd.retcode. user.info and file.gid_to_group supply notification text. | Real providers, synthetic input | Pass | Pass |
+| F3 | [managed template and tree](../tests/integration/test_formula.py) | Check defaults, context override, file ownership and mode, file.recurse, order, watch_in, onchanges_in, creates and require. Preview, apply, converge, introduce drift and verify exact repair effects. | Real files and commands, test.mod_watch instead of init | Pass | Pass |
+| B1 | [apt](../tests/integration/test_providers.py) | Compare pkg.version with dpkg-query and require unchanged results for exact version and installed package list. | Real installed packages, no refresh or install | Pass | Pass |
+| B2 | [Git](../tests/integration/test_providers.py) | Clone via file URL, apply guarded local config after checkout via require_in, converge and fast-forward. Compare HEAD, content and config. | Real Git, disposable local origin | Pass | Pass |
+| B3 | [archive and mount table](../tests/integration/test_providers.py) | Extract salt:// tar, require extraction before fstab_present with mount disabled. Check preview, file bytes, exact table fields and convergence. | Real archive and private table, no mount syscall | Pass | Pass |
+| B4 | [upgrades](../tests/integration/test_upgrades.py) | pkg.latest with a list and pkg.uptodate plan exact old/new versions. A lock error fails without mutation, retry changes one package, repeat makes no writes. | Real states, simulated package execution and repository | Pass | Pass |
+| R2 | [owner refresh](../tests/integration/test_resources.py) | Replace one owner's inventory. Drop stale SRNs, keep another owner's identically named resource of a different type and its other policy. | Real registry, synthetic ownership | Pass | Pass |
 | L1 | [Docker filter](../tests/integration/test_private.py) | Reviewed virtual check invokes the exact info argv. Real filter_names deduplicates, sorts, includes and excludes. | Local, simulated CLI | Pass | Pass |
 | L2 | [uv tool install](../tests/integration/test_private.py) | Real module.run and pkg_resource.parse_targets dispatch reviewed uv_tool_pkg.install. Preview makes no call, apply checks argv and version, repeat returns no changes. Single and multi-name version queries preserve missing values. | Local, simulated uv discovery, inventory and install | Pass | Pass |
-| L3 | [Tailscale policy and client](../tests/integration/test_private.py) | Separate loader namespaces use the reviewed virtual gates. Enrollment and policy apply once. DNS and Serve drift preview as pending and fail on apply. | Local, simulated API state and effects | Pass | Pass |
+| L3 | [Tailscale policy and client](../tests/integration/test_private.py) | One synthetic entry-point package holds the reviewed host and policy state functions. The overlay exposes only the intended provider in each context. Enrollment and policy apply once. DNS and Serve drift preview as pending and fail on apply. | Local, simulated API state and effects | Pass | Pass |
 | L4 | [MooseFS mount](../tests/integration/test_private.py) | Reviewed MooseFS state detects a missing mount, then recognizes fixture mountinfo and performs bounded stat on a disposable directory | Local, simulated FUSE metadata, real command | Pass | Pass |
 
 ## Reproduction
@@ -89,6 +102,8 @@ docker run --rm --network none --init reduced-salt integration/test_highstate.py
 docker run --rm --network none --init reduced-salt 'integration/test_service.py::test_service_lifecycle[repeat-dead]'
 docker run --rm --network none --init reduced-salt -k 'pillar or scheduled'
 docker run --rm --network none --init reduced-salt -m differential
+docker run --rm --network none --init reduced-salt integration/test_fileserver.py
+docker run --rm --network none --init reduced-salt integration/test_resources.py integration/test_pillar.py
 ```
 
 The default selection excludes the private marker. The private cases read
@@ -114,20 +129,20 @@ done
 
 The image contains the replay harness only. Hosted CI has no private checkout.
 The replay exercises selected real functions via Salt loaders with controlled
-supporting code. Full extension packaging, entry points, unrelated imports,
+supporting code. The private distribution build, original package initialization, unrelated imports,
 side effects and live service access are outside this evidence.
 
 ## Pytest verification
 
-The public selection contains 59 candidate tests. The 27 marked
-`differential` also run against the reference. The other 32 check
+The public selection contains 77 candidate tests. The 43 marked
+`differential` also run against the reference. The other 34 check
 candidate-only behavior. The private selection contains five cases per
 interpreter, including separate policy and client parameters.
 
 The previous runner recorded 24 distinct observation names. It assigned
 `apply` to both the highstate sequence and the filesystem scenario, so the
 second assignment replaced the first before comparison. Pytest stores each
-test's mapping separately and checks all 25 observations. The highstate
+test's mapping separately and retains all 25 original observations. The highstate
 test checks all three runs in one process. The service tests parameterize the
 six phases and verify event order separately.
 
@@ -136,6 +151,17 @@ passed the test bodies but failed the 30-second shutdown deadline. Signalling
 the whole group sent TERM both to the minion and to its forwarding supervisor.
 Teardown now lets the supervisor forward the signal and keeps the master alive
 during drain. The 30-second limit and failure on forced cleanup remain.
+
+### Follow-up after PR #8
+
+[Hosted Debian at ccf3499daf](https://github.com/Migijin/salt_zero/actions/runs/50205976538)
+passed 75 cases including 41 differential cases. The two subsequent B4
+parameters passed locally via `python -m pytest -q integration/test_upgrades.py`
+with both interpreters. The private command above passed all five cases on
+each interpreter with the rebuilt candidate runtime. Public and private
+selections remain separate. The local arm64 environment used private
+network, PID, UTS and mount namespaces with the same Debian layer and
+installed wheel checks described below.
 
 ## Earlier comparison
 
@@ -152,7 +178,7 @@ They used a private physical Python 3.13 copy, copy-mode wheel installation
 in an empty destination and a package tree comparison against the archive.
 Paths were resolved and checked for symlink redirection. Network, mount and
 PID namespaces isolated the unprivileged chroot with new tmp, dev and proc.
-The local image used a copied ip executable and its required libraries.
+The local image used copied ip and Git executables with their required libraries. Hosted Docker installs Debian iproute2 and git.
 No production keys, Salt configuration, service sockets or live targets
 were used. The Docker commands above are the portable equivalent.
 
@@ -191,7 +217,19 @@ The comparison uses the older API only for the installed source.
   file-list directory and one returned an empty sync result. X1 now checks
   that cp.list_master exposes the published module before the simultaneous
   sync. This initializes the directory independently of test order. The
-  runtime race on simultaneous first access remains open.
+  candidate now uses exist_ok=True for this directory. C1 reproduced
+  one empty result and one correct result before the fix. Both workers
+  now return the correct result. X1 retains its visibility assertion for
+  the unchanged reference. Cache expiry is a separate issue.
+* The comparison exposed two formula gaps.
+  On the old candidate H3 failed with three missing test.show_notification
+  functions. The reference returned text, success and no changes. The
+  restored state implements the same contract, including missing text errors.
+  In [run 50204962235](https://github.com/Migijin/salt_zero/actions/runs/50204962235)
+  pinned Salt failed B2 preview without a guard. git.config_set queried
+  the absent checkout even though git.latest only planned its creation.
+  The tested combination uses the observed onlyif pattern with a synthetic
+  .git directory check. Unguarded initial preview remains a baseline gap.
 * Rejected credentials and the intentionally failed state emit errors.
   Other warnings include optional reference returners, deprecated client
   configuration fallback and pending tasks or unclosed clients at exit.
@@ -206,11 +244,11 @@ approved exclusions.
 | Area | Evidence still required |
 |---|---|
 | Activation | Resolve the unmatched pillar assignment, unreadable configuration paths, generated includes, Python renderers, unparsed syntax, map defaults, loop inputs and per-target branch decisions. Compare private nested pillar shapes without publishing keys. Prove which of the wider checkout candidates execute. |
-| Authorization and targeting | End-to-end PAM login against disposable Unix accounts, group and target ACLs, signed key rotation, expired token denial over the wire, P@ and negative compound terms, resource-targeted jobs and failures crossing owners. A1 and A2 cover distinct layers. |
-| Scheduling and events | Configured mine.update and network.fqdns, reconnections, event delivery, overlapping schedules, multiple concurrent state jobs, resource refresh and cancellation. S1 uses a periodic file.touch and explicit mine update. |
-| Formula behavior | Remaining file source/context combinations, ownership, recursion, archives, package versions and lists, latest and upgrades, apt repository trust, Git checkout and config, account creation, group membership, mounts and persistent fstab, watch/watch_in, onchanges_in, use, order, creates and recovery. Verify test.show_notification and macpackage availability before enabling those branches. |
+| Authorization and targeting | Real pam_unix password database, signed key rotation, expired token denial over the wire, resource-targeted jobs and failures crossing owners. A4 uses a generated verifier with the real nobody account and nogroup membership. |
+| Scheduling and events | Non-loopback inventory, reconnections, overlapping schedules, cancellation and remote resource refresh. S3 expects no routable interfaces. P3 checks overlapping jobs on the same minion. |
+| Formula behavior | Remaining source/context and requisite combinations, ownership changes, real package mutation, latest and upgrades, apt repository trust, unguarded Git preview, account creation, group changes, real mounts and boot persistence, service restart from watch, use and failed-run recovery. B3 never touches /etc/fstab. The candidate lacks macpackage.installed. |
 | Platforms | Native Ubuntu, Raspberry Pi OS, macOS, Homebrew, Windows, Chocolatey and WinRepo integration. Synthetic platform checks and imports establish no native behavior. |
-| Extensions | Full packaging and salt.loader entry points, overlay precedence, discovery, real Docker daemon, uv environment, Tailscale control plane and MooseFS. Inspect outstanding APK, npm, Steam, WSL, network, OVS, Home Assistant, Hermes, OpenWrt, alternatives and account helper requirements. Reconcile with the full compatibility list. |
+| Extensions | Original distribution packaging and initialization, live discovery, real Docker daemon, uv environment, Tailscale control plane and MooseFS. Inspect outstanding APK, npm, Steam, WSL, network, OVS, Home Assistant, Hermes, OpenWrt, alternatives and account helper requirements. Reconcile with the full compatibility list. |
 | Lifecycle | Verify shutdown and reconnect under load without pending tasks. Check default cache timing and persistence across upgrades. Compare full per-state change payloads for still unmeasured scenarios. |
 
 ## Checkpoint
