@@ -8,6 +8,7 @@ import pytest
 
 import salt.auth
 import salt.auth.pam
+import salt.exceptions
 import salt.utils.minions
 
 
@@ -23,28 +24,56 @@ def test_compound_target(call, client):
     ) == {"one": True}
 
 
-@pytest.mark.differential
-def test_pam_accepts_only_matching_token(monkeypatch):
+@pytest.fixture
+def pam_secret():
     token = secrets.token_hex()
     path = Path("/tmp/contract-token")
     with path.open("x") as stream:
         os.fchmod(stream.fileno(), 0o600)
         stream.write(token)
     try:
-        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
-        monkeypatch.setattr(
-            salt.auth.pam,
-            "__opts__",
-            {"auth.pam.service": "contract", "auth.pam.python": sys.executable},
-            raising=False,
-        )
-        # Keep credential arguments out of pytest's assertion diagnostics.
-        accepted = salt.auth.pam.auth("nobody", token)
-        wrong_accepted = salt.auth.pam.auth("nobody", token + "wrong")
-        assert accepted
-        assert not wrong_accepted
+        yield token
     finally:
         path.unlink()
+
+
+@pytest.mark.differential
+def test_pam_accepts_only_matching_token(monkeypatch, pam_secret):
+    token = pam_secret
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(sys.path))
+    monkeypatch.setattr(
+        salt.auth.pam,
+        "__opts__",
+        {"auth.pam.service": "contract", "auth.pam.python": sys.executable},
+        raising=False,
+    )
+    # Keep credential arguments out of pytest's assertion diagnostics.
+    accepted = salt.auth.pam.auth("nobody", token)
+    wrong_accepted = salt.auth.pam.auth("nobody", token + "wrong")
+    assert accepted
+    assert not wrong_accepted
+
+
+@pytest.mark.differential
+def test_external_pam_group_and_target_acl(call, client, pam_secret):
+    def publish(target, function, password):
+        return client.cmd(
+            target,
+            function,
+            eauth="pam",
+            username="nobody",
+            password=password,
+            timeout=30,
+        )
+
+    accepted = publish("one", "test.ping", pam_secret)
+    assert accepted == {"one": True}
+    with pytest.raises(salt.exceptions.AuthenticationError):
+        publish("one", "test.ping", pam_secret + "wrong")
+    with pytest.raises(salt.exceptions.AuthorizationError):
+        publish("two", "test.ping", pam_secret)
+    with pytest.raises(salt.exceptions.AuthorizationError):
+        publish("one", "test.version", pam_secret)
 
 
 @pytest.mark.differential

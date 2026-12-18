@@ -163,7 +163,10 @@ def start_daemons(root, children, extensions, states, pillar, user):
             "transport": "zeromq",
         }
         if role == "master":
+            opts["auth.pam.python"] = sys.executable
+            opts["auth.pam.service"] = "contract"
             opts.update(
+                external_auth={"pam": {"nogroup%": [{"one": ["^test[.]ping$"]}]}},
                 file_roots={"base": [str(states)]},
                 # New SLS and module names are published between jobs.
                 fileserver_list_cache_time=0,
@@ -202,7 +205,9 @@ def start_daemons(root, children, extensions, states, pillar, user):
             "-c",
             str(directory),
         ]
-        children.append(subprocess.Popen(cmd, start_new_session=True))
+        # PAM starts the physical interpreter, which can be outside the venv.
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+        children.append(subprocess.Popen(cmd, start_new_session=True, env=env))
         if role == "master":
             time.sleep(3)
     return master

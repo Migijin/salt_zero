@@ -100,3 +100,32 @@ def test_entry_point_overlay_and_concurrent_context(
         values = list(pool.map(inspect_resource, ("first", "second")))
     assert context.get() == {}
     compare({"nested": values})
+
+
+def test_refresh_one_owner_preserves_other_types(options, compare):
+    registry = get_registry(options)
+    registry.register_minion("one", {"policy": ["shared", "obsolete"]})
+    registry.register_minion("two", {"host": ["shared"], "policy": ["kept"]})
+    try:
+        assert sorted(registry.resolve_bare_resource_id("shared")) == [
+            ("host", "shared"),
+            ("policy", "shared"),
+        ]
+        registry.register_minion("one", {"policy": ["replacement"]})
+        refreshed = get_registry(options)
+        assert not refreshed.has_srn("policy", "obsolete")
+        assert not refreshed.has_srn("policy", "shared")
+        assert refreshed.resolve_bare_resource_id("shared") == [("host", "shared")]
+        owners = [
+            refreshed.get_managing_minions_for_srn(kind, name)
+            for kind, name in (
+                ("policy", "replacement"),
+                ("host", "shared"),
+                ("policy", "kept"),
+            )
+        ]
+        assert owners == [["one"], ["two"], ["two"]]
+        compare({"owners": owners})
+    finally:
+        for owner in ("one", "two"):
+            registry.register_minion(owner, {})
