@@ -129,3 +129,49 @@ def test_refresh_one_owner_preserves_other_types(options, compare):
     finally:
         for owner in ("one", "two"):
             registry.register_minion(owner, {})
+
+
+def test_remote_resource_owners_and_refresh(
+    root, call, options, client, wait_for, compare, reference
+):
+    registry = get_registry(options)
+    paths = {name: root / name / "inventory" for name in ("one", "two")}
+
+    def refresh(name, resource):
+        paths[name].write_text(resource)
+        assert call(name, "saltutil.refresh_resources") == {name: True}
+
+    def dispatch(resource, fun="identity.identity"):
+        return client.cmd(f"T@fixture:{resource}", fun, tgt_type="compound", timeout=20)
+
+    try:
+        refresh("one", "left")
+        refresh("two", "right")
+        for name, resource in (("one", "left"), ("two", "right")):
+            wait_for(
+                lambda resource=resource, name=name: (
+                    registry.get_managing_minions_for_srn("fixture", resource) == [name]
+                )
+            )
+        left = dispatch("left")
+        right = dispatch("right")
+        assert left == {"left": ["left", "one"]}, left
+        assert right == {"right": ["right", "two"]}, right
+        if not reference:
+            # Pinned Salt fails this nested call with an undefined __minion__.
+            assert dispatch("left", "identity.read") == left
+            assert dispatch("right", "identity.read") == right
+        refresh("one", "next")
+        wait_for(
+            lambda: (
+                not registry.has_srn("fixture", "left")
+                and registry.has_srn("fixture", "next")
+            )
+        )
+        assert dispatch("next") == {"next": ["next", "one"]}
+        assert dispatch("right") == right
+        compare({"first": left, "second": right})
+    finally:
+        for name in paths:
+            refresh(name, "")
+        wait_for(lambda: not registry.get_resource_ids_by_type("fixture"))

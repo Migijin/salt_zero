@@ -28,6 +28,19 @@ def reference():
 @pytest.fixture(scope="session", autouse=True)
 def baseline(request, tmp_path_factory, reference):
     """Complete the selected reference tests before binding the candidate ports."""
+    mode = os.getenv("Z40_DISPOSABLE")
+    if mode in ("disposable", "mount_namespace"):
+        if (
+            not __debug__
+            or not Path("/.dockerenv").is_file()
+            or {n for _, n in socket.if_nameindex()} != {"lo"}
+            or os.getuid() != 0
+            or not all(item.get_closest_marker(mode) for item in request.session.items)
+        ):
+            pytest.exit("Use a fresh offline disposable test container", returncode=2)
+        assert Path(salt.__file__).is_relative_to("/reference") == reference
+        salt._logging.shutdown_temp_handler()
+        return
     if (
         not __debug__
         or os.getuid() == 0
@@ -141,6 +154,19 @@ blocked:
         "def __virtual__(): return __virtualname__\n"
         'def read_(): return __salt__["grains.get"]("os_family")\n'
     )
+    resource = extensions / "resources" / "fixture"
+    (resource / "modules").mkdir(parents=True)
+    (resource / "__init__.py").write_text(
+        "from pathlib import Path\n"
+        "def discover(opts):\n"
+        "    path = Path(opts['root_dir']) / 'inventory'\n"
+        "    return path.read_text().splitlines() if path.exists() else []\n"
+        "def grains(): return {'id': __resource__['id']}\n"
+    )
+    (resource / "modules" / "identity.py").write_text(
+        "def identity(): return [__resource__['id'], __opts__['id']]\n"
+        "def read(): return [__resource__['id'], __minion__['grains.get']('id')]\n"
+    )
     synced = states / "_modules"
     synced.mkdir()
     return states
@@ -177,6 +203,7 @@ def start_daemons(root, children, extensions, states, pillar, user):
             opts.update(
                 id=name,
                 module_dirs=[str(extensions)],
+                resource_types=["fixture"],
                 mine_functions={"grains.get": ["os"]},
                 schedule={
                     "inventory": {
