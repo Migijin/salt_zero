@@ -351,8 +351,10 @@ are not added to the active denominator solely because they exist.
 
 ### 4. Unverified requirements needing maintainer review
 
-No exclusions have been approved. Resolve the absent literal pillar
-assignment with the owner of that target. The private template branches,
+No exclusions have been approved. The [targeted review](pre-migration-gates.md#dedicated-pillar-rule-and-active-resource)
+found an obsolete assignment for an active OpenWrt resource. Its manager
+inventory and grain-selected package policy remain required. Debian APT
+tests do not exercise that extension's package operations. The private template branches,
 custom grain values, complete loop inputs and 102 argument projections
 have not all been replayed. Source resolution covers 31 include edges
 and 18 template paths, without rendering production data. Additional gaps
@@ -361,8 +363,8 @@ ownership of an identical typed ID, external API failures, non-loopback
 inventory, in-flight job interruption, recovery under network partitions,
 and leak-free shutdown under load. Verify unguarded Git preview, boot-time
 mount persistence, service-manager specifics and partial application
-recovery separately. The checkout candidates for APK, npm, Steam, WSL,
-network, OVS, Home Assistant, Hermes, OpenWrt, alternatives and account
+recovery separately. The checkout candidates for standalone APK, npm, Steam, WSL,
+network, OVS, Home Assistant, Hermes, additional OpenWrt commands, alternatives and account
 helpers still need activation evidence. The real extension fails on the
 pinned source. The new candidate compatibility lookup needs maintainer
 review.
@@ -376,9 +378,8 @@ review before enabling the missing provider.
 
 ## Checkpoint
 
-Start with the single Debian job and private replay above. Keep Z40 open
-until these requirements have been verified individually and the maintainer
-accepts the evidence. Add a scenario when a real branch is established.
-Preserve the pinned reference and compare the same observations after each
-future change. Do not start POP reduction, loader replacement, dunder removal
-or async migration on the strength of these partial results.
+The [bounded migration exceptions](pre-migration-gates.md#proposed-bounded-migration-exceptions)
+and release deferrals await explicit acceptance. Existing evidence stands for
+this documentation review. Preserve the pinned reference and compare the
+same observations at migration checkpoints. Do not start Z38 on the
+strength of these partial results.
