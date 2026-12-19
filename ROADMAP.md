@@ -76,6 +76,15 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 - Operations: event/audit interfaces, provisioning, inventory, migration and rollback verified.
 - First release: Z26 passes; maintainer authorizes production use. Dashboard, autonomous maintenance and language experiments do not block the first release unless the maintainer changes scope.
 
+## Pre-migration acceptance after PR #14
+
+[Gate evidence and decisions](docs/pre-migration-gates.md) are ready for review.
+Z00 still needs the original POP history and a confirmed plain Apache-2.0
+grant. Z34 measured 236,707 runtime Python lines and 8,105,684 uncompressed
+wheel payload bytes. The keep list awaits approval. Z40 still needs an owner
+decision on one pillar rule and explicit coverage decisions. No exception
+or migration is authorized by this review.
+
 ## Pre-migration integration gate (Z40)
 
 Build the executable compatibility contract from the maintainer's actual infrastructure before changing the programming model. Extend the existing Debian suite; retain private replay inputs locally and commit only sanitized cases. Inventory active uses, resolve dynamic consumers in isolation, cover actual provider operations, resource dispatch, rendering, pillar, targeting, scheduling, mine, ACL/PAM and state semantics. Compare independently initialized pinned reference Salt and reduced runtime using semantic assertions and actual effects. Track every active capability to test scenarios and disclose simulated coverage, baseline failures and exceptions. No production jobs or rendering against live roots. Full native cross-platform execution and production migration remain separate release concerns.
