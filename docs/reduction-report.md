@@ -1,4 +1,4 @@
-> For current measurements and results, see [Phase 1D](#phase-1d).
+> For the verified PR #14 baseline and keep list, see [Z34](pre-migration-gates.md#z34--final-measured-baseline).
 
 # Phase 1 reduction
 
