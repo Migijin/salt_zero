@@ -5,6 +5,8 @@ verification of uncovered cases before closing Z40. This suite is a regression
 gate for the behavior below. Whole-lab parity, platform certification and
 migration approval remain outstanding.
 
+See the [Z40 decision list](pre-migration-gates.md#z40--decisions-on-existing-evidence) for the post-PR #14 review.
+
 ## Execution model
 
 The single Debian 13.8 job checks out the pinned Salt source at

@@ -273,6 +273,8 @@ separate. No reference code or dependencies were imported.
 
 ### Independent review decisions
 
+See the [subsequent archive comparison and notice findings](pre-migration-gates.md#z00--evidence-and-limits) before acting on this evaluation.
+
 **Z00 provenance.** git ls-tree 2fbac0d554 ext/pop records a gitlink to
 23cc8b2ddaaecabe4cb9ddfa882e8df010957f84. Commit 93b675de54 imported
 ordinary files. git diff 93b675de54 db55a9b3fc -- ext/pop is empty.
