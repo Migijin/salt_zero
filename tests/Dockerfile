@@ -12,6 +12,8 @@ RUN python -m pip install --target /refdeps xxhash distro importlib-metadata \
     more-itertools immutables 'setuptools<81' opentelemetry-api
 COPY --from=reference /salt /reference/salt
 RUN python -m pip install -r requirements/pytest.txt && python -m pip check
+COPY ext/pop/src/pns /pop-src/pns
+COPY ext/pop/src/_pop/sub.py /pop-src/_pop/sub.py
 COPY tests /work
 RUN printf '%s\n' 'auth required pam_exec.so expose_authtok /work/verify' \
     'account required pam_permit.so' > /etc/pam.d/contract
