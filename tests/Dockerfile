@@ -1,5 +1,5 @@
 FROM debian:13.8
-RUN apt-get update && apt-get install -y --no-install-recommends python3-venv ca-certificates iproute2 git \
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv ca-certificates iproute2 git dpkg-dev apt-utils gpg gpg-agent \
     && python3 -m venv /opt/env
 ENV PATH="/opt/env/bin:$PATH" HOME=/tmp
 WORKDIR /src

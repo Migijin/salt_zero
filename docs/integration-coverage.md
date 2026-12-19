@@ -27,8 +27,8 @@ Configuration rejection, structural compatibility and token expiry checks apply 
 Tests requesting daemons share a session-scoped master and
 two persistent minions, keypairs, job cache, state roots, pillar, extension
 directories and configuration under a new temporary directory. The second
-minion supplies a negative control. Only loopback is available. Processes
-run as nobody. Teardown signals each minion supervisor once, waits for
+minion supplies a negative control. Only loopback is available. The main suite runs as nobody. Only D2–D5 use separate
+root containers on the hosted disposable VM. Teardown signals each minion supervisor once, waits for
 its child to drain job returns, then shuts down the master and cleans
 up remaining process groups.
 A shutdown timeout fails the test. Some upstream cleanup warnings persist.
@@ -81,10 +81,18 @@ actual Salt code at the boundary named in the row.
 | B3 | [archive and mount table](../tests/integration/test_providers.py) | Extract salt:// tar, require extraction before fstab_present with mount disabled. Check preview, file bytes, exact table fields and convergence. | Real archive and private table, no mount syscall | Pass | Pass |
 | B4 | [upgrades](../tests/integration/test_upgrades.py) | pkg.latest with a list and pkg.uptodate plan exact old/new versions. A lock error fails without mutation, retry changes one package, repeat makes no writes. | Real states, simulated package execution and repository | Pass | Pass |
 | R2 | [owner refresh](../tests/integration/test_resources.py) | Replace one owner's inventory. Drop stale SRNs, keep another owner's identically named resource of a different type and its other policy. | Real registry, synthetic ownership | Pass | Pass |
+| C2 | [cache age](../tests/integration/test_fileserver.py) | A warm cache retains the previous list, expiry and future timestamps force refresh. | Real disk, controlled timestamps | Candidate only | Pass |
+| R3 | [T@ publication](../tests/integration/test_resources.py) | Route distinct resource IDs to two owners. Refresh one inventory and preserve the other. Verify nested manager access on candidate. | Real remote jobs, fixture resource module | Pass except nested manager | Pass |
+| S4 | [lifecycle](../tests/integration/test_lifecycle.py) | Replace a disconnected minion with unchanged key and pillar scope. Two scheduled shell jobs overlap, then deletion prevents further execution across two ticks. | Real minions, schedules and shell | Pass | Pass |
+| D2 | [account and file](../tests/integration/test_disposable.py) | Preview leaves databases unchanged. Create group and user, verify supplementary membership, uid, gid, mode, shell and convergence. | Real disposable Debian layer | Pass | Pass |
+| D3 | [signed APT](../tests/integration/test_disposable.py) | Manage signed-by source, reject unsigned metadata, install and upgrade through four versions with pkg.installed, pkg.latest and pkg.uptodate, verify payload and remove. Check previews and repeats. | Real local signed repo, synthetic packages | Pass | Pass |
+| D4 | [watch restart](../tests/integration/test_disposable.py) | One start, one config-triggered restart with a new PID, no preview or repeat effects, then stop. | Real service CLI and process, controlled init script and runlevel | Pass | Pass |
+| D5 | [mount namespace](../tests/integration/test_disposable.py) | Preview, mount tmpfs, persist to private table, converge, unmount and remove entry and volatile file. | Real tmpfs on hosted VM only | Pass | Pass |
 | L1 | [Docker filter](../tests/integration/test_private.py) | Reviewed virtual check invokes the exact info argv. Real filter_names deduplicates, sorts, includes and excludes. | Local, simulated CLI | Pass | Pass |
 | L2 | [uv tool install](../tests/integration/test_private.py) | Real module.run and pkg_resource.parse_targets dispatch reviewed uv_tool_pkg.install. Preview makes no call, apply checks argv and version, repeat returns no changes. Single and multi-name version queries preserve missing values. | Local, simulated uv discovery, inventory and install | Pass | Pass |
 | L3 | [Tailscale policy and client](../tests/integration/test_private.py) | One synthetic entry-point package holds the reviewed host and policy state functions. The overlay exposes only the intended provider in each context. Enrollment and policy apply once. DNS and Serve drift preview as pending and fail on apply. | Local, simulated API state and effects | Pass | Pass |
 | L4 | [MooseFS mount](../tests/integration/test_private.py) | Reviewed MooseFS state detects a missing mount, then recognizes fixture mountinfo and performs bounded stat on a disposable directory | Local, simulated FUSE metadata, real command | Pass | Pass |
+| L5 | [package replay](../tests/integration/test_package.py) | Build original package from verified Python and metadata, discover via entry point, initialize, discover IDs, inspect grains, shut down. | Local private wheel, synthetic inventory | Missing pillar_resources_tree | Pass |
 
 ## Reproduction
 
@@ -109,7 +117,17 @@ docker run --rm --network none --init reduced-salt integration/test_fileserver.p
 docker run --rm --network none --init reduced-salt integration/test_resources.py integration/test_pillar.py
 ```
 
-The default selection excludes the private marker. The private cases read
+The default selection excludes both private selections and the disposable
+system cases. The [single workflow](../.github/workflows/integration.yml)
+contains the exact Docker commands for the latter. Reproduce those steps
+only on an expendable VM with no host volumes, agents or credential mounts.
+Each interpreter gets a fresh writable Docker layer for D2 through D4.
+D5 alone uses SYS_ADMIN with other capabilities dropped, no new privileges,
+a read-only root, private mount propagation and a writable tmpfs. The
+runner denied unprivileged nested user-ID mapping. No privileged test is
+intended for a production host.
+
+The private cases read
 reviewed functions over stdin with capture disabled. Use a fresh container
 for each interpreter and keep traceback and local variable output disabled.
 
@@ -132,13 +150,26 @@ done
 
 The image contains the replay harness only. Hosted CI has no private checkout.
 The replay exercises selected real functions via Salt loaders with controlled
-supporting code. The private distribution build, original package initialization, unrelated imports,
-side effects and live service access are outside this evidence.
+supporting code. L1–L4 exclude the original distribution build and
+initialization. No replay connects to live services.
+
+For L5 use the same local image with the original checkout available only
+to the extractor. A digest pins the pyproject and eight Python files.
+The test excludes SLS, credentials and ancillary files. Setuptools builds
+the wheel offline in a separate subprocess. Its builder dependencies stay
+out of the loader interpreter. The new test is independent of L1–L4.
+
+```sh
+set -eo pipefail
+python3 tests/adapter.py package |
+    docker run --rm -i --network none --init reduced-salt \
+        -s -m package_replay --tb=no --no-showlocals
+```
 
 ## Pytest verification
 
-The public selection contains 80 candidate tests. The 46 marked
-`differential` also run against the reference. The other 34 check
+The default selection contains 84 candidate tests. The 49 marked
+`differential` also run against the reference. The other 35 check
 candidate-only behavior. The private selection contains five cases per
 interpreter, including separate policy and client parameters.
 
@@ -154,6 +185,19 @@ passed the test bodies but failed the 30-second shutdown deadline. Signalling
 the whole group sent TERM both to the minion and to its forwarding supervisor.
 Teardown now lets the supervisor forward the signal and keeps the master alive
 during drain. The 30-second limit and failure on forced cleanup remain.
+
+### Final pass after PR #12
+
+[Hosted Debian at 12588c30ba](https://github.com/Migijin/salt_zero/actions/runs/50235575220)
+passed all 84 default cases, including 49 reference comparisons. The 10
+deselections split into four disposable cases, five private function cases
+and one private distribution case. D2–D5 passed in separate Docker runs
+for both reference and candidate. The subsequent four-version D3 run
+[also passed on both](https://github.com/Migijin/salt_zero/actions/runs/50236015945).
+The public tests issue no production requests. Local arm64 replay passed
+five function cases per interpreter and the candidate L5 build and lifecycle.
+The pinned L5 failure is recorded below. Tornado reported a deprecated
+event-loop lookup and the private reference emitted cryptography warnings.
 
 ### Follow-up after PR #8
 
@@ -206,6 +250,18 @@ The comparison uses the older API only for the installed source.
 
 ## Baseline differences and failures
 
+* R3 originally failed on the pinned source because real resource jobs
+  lacked __minion__ even though the isolated loader supported it. Both
+  runtimes now verify owner identity via opts. The candidate also verifies
+  the nested call using its managing execution loader. The per-resource
+  function surface remains restricted.
+* L5 failed before restoring the legacy resource pillar helper and still
+  fails on pinned Salt. The installed Salt API and the reviewed extension
+  establish the need. The candidate returns the configured subtree without
+  retaining a global snapshot.
+* A disconnected accepted minion yields an explicit no-response result,
+  not an empty mapping. S4 checks that diagnostic before reauthentication.
+
 * Reference registry enumeration returned b,a after the terminal chunk
   arrived first. The candidate returned a,b. Both preserve the same IDs,
   cross-type ambiguity and managing owner. No ordering guarantee is inferred
@@ -245,21 +301,76 @@ The comparison uses the older API only for the installed source.
   configuration fallback and pending tasks or unclosed clients at exit.
   A clean process exit does not prove leak-free shutdown.
 
-## Remaining verification
+## Requirement-level evidence
 
-The [manifest](capabilities.md#z40-reachability-review) lists source evidence
-including the argument projections. The following are open work, with no
-approved exclusions.
+The [source review](capabilities.md#final-z40-source-review-after-pr-12)
+identifies **13 distinct state functions** in direct assignments outside
+lexical Jinja guards. Eleven have real local operations, one has a controlled
+service dependency and one is Windows-only. Across the wider **32-function**
+closure, 21 have real local operations, eight have controlled dependencies,
+one is disabled by configuration and two await Windows certification.
+These are function-level evidence counts. No percentage of production jobs
+or of the 102 argument combinations can be inferred. A referenced SLS
+can be assigned to a target that no longer exists.
 
-| Area | Evidence still required |
-|---|---|
-| Activation | Resolve the unmatched pillar assignment, unreadable configuration paths, generated includes, Python renderers, unparsed syntax, map defaults, loop inputs and per-target branch decisions. Compare private nested pillar shapes without publishing keys. Prove which of the wider checkout candidates execute. |
-| Authorization and targeting | Real pam_unix password database, signed key rotation, resource-targeted jobs and failures crossing owners. A4 uses a generated verifier with the real nobody account and nogroup membership. |
-| Scheduling and events | Non-loopback inventory, reconnections, overlapping schedules, cancellation and remote resource refresh. S3 expects no routable interfaces. P3 checks overlapping jobs on the same minion. |
-| Formula behavior | Remaining source/context and requisite combinations, ownership changes, real package mutation, latest and upgrades, apt repository trust, unguarded Git preview, account creation, group changes, real mounts and boot persistence, service restart from watch and recovery after partially applied changes. B3 never touches /etc/fstab. The candidate lacks macpackage.installed. |
-| Platforms | Native Ubuntu, Raspberry Pi OS, macOS, Homebrew, Windows, Chocolatey and WinRepo integration. Synthetic platform checks and imports establish no native behavior. |
-| Extensions | Original distribution packaging and initialization, live discovery, real Docker daemon, uv environment, Tailscale control plane and MooseFS. Inspect outstanding APK, npm, Steam, WSL, network, OVS, Home Assistant, Hermes, OpenWrt, alternatives and account helper requirements. Reconcile with the full compatibility list. |
-| Lifecycle | Verify shutdown and reconnect under load without pending tasks. Check default cache timing and persistence across upgrades. Compare full per-state change payloads for still unmeasured scenarios. |
+| Evidence group | Direct unguarded functions | Additional functions in the closure |
+|---|---|---|
+| Real operations | cmd.run, file.absent, file.directory, file.managed, file.recurse, file.replace, git.latest, group.present, pkg.latest, pkg.uptodate, user.present | file.exists, file.symlink, git.config_set, mount.fstab_present, mount.mounted, pkg.installed, pkgrepo.managed, test.fail_without_changes, test.nop, test.show_notification |
+| Controlled dependencies | service.running | service.dead, module.run, moosefs.client_usable, tailscale.dns_managed, tailscale.enrolled, tailscale.policy_managed, tailscale.serve_managed |
+| Inactive | None | macpackage.installed |
+| Deferred | chocolatey.uninstalled | chocolatey.installed |
+
+### 1. Verified requirements
+
+The scenario table links tests for authentication, targeting, rendering,
+ordering, file state, version constraints and convergence. R3 verifies
+real authenticated dispatch with synthetic IDs. D2 through D5 exercise
+both interpreters independently against disposable system state. The
+signed repository rejects unsigned metadata and compares the entire dpkg
+inventory after each change. The final removal restores the original inventory. S4 verifies
+minion process replacement and schedule deletion. C2 demonstrates why a
+new file need not appear until the default cache entry expires.
+
+### 2. Controlled substitutes
+
+S2 and D4 cover different layers. D4 starts, restarts and stops a process
+through Debian's service command using a disposable init script and a
+controlled runlevel. B4 simulates the package execution functions. L1
+through L4 replay reviewed code with external effects controlled. L5
+loads original Python package code with synthetic inventory. PAM uses a
+generated verifier. None of these tests calls a live control plane.
+
+### 3. Inactive or irrelevant under observed inputs
+
+The all-target package override disables macpackage.installed even when
+the containing SLS is selected. The two inaccessible directories are
+outside configured includes and roots. Wider checkout-only examples
+are not added to the active denominator solely because they exist.
+
+### 4. Unverified requirements needing maintainer review
+
+No exclusions have been approved. Resolve the absent literal pillar
+assignment with the owner of that target. The private template branches,
+custom grain values, complete loop inputs and 102 argument projections
+have not all been replayed. Source resolution covers 31 include edges
+and 18 template paths, without rendering production data. Additional gaps
+include real pam_unix credentials, signed key rotation, simultaneous
+ownership of an identical typed ID, external API failures, non-loopback
+inventory, in-flight job interruption, recovery under network partitions,
+and leak-free shutdown under load. Verify unguarded Git preview, boot-time
+mount persistence, service-manager specifics and partial application
+recovery separately. The checkout candidates for APK, npm, Steam, WSL,
+network, OVS, Home Assistant, Hermes, OpenWrt, alternatives and account
+helpers still need activation evidence. The real extension fails on the
+pinned source. The new candidate compatibility lookup needs maintainer
+review.
+
+### 5. Native platform certification deferred
+
+Ubuntu, Raspberry Pi OS, macOS including Homebrew, and Windows including
+Chocolatey and WinRepo require native release verification. Debian tests
+cannot certify those systems. The macOS package override would need a new
+review before enabling the missing provider.
 
 ## Checkpoint
 

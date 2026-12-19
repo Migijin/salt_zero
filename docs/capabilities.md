@@ -259,3 +259,50 @@ F4 combines group.present, user.present with shell, file.directory with
 names and inherited attributes, require and watch. This establishes
 convergence for existing accounts only. Account creation and privileged
 ownership changes still require separate evidence.
+
+## Final Z40 source review after PR #12
+
+The 14 configured base roots resolved all 27 distinct direct state
+assignments. This pass followed comment-separated includes, Jinja control
+lines and relative SLS names, using the parent package for ordinary files
+and the package itself for init.sls. Both arms of conditions contribute to
+the source inventory. All 31 literal include edges resolved, including two
+relative references. The resulting 49-file closure has 18 template import
+or include expressions. Nine use literal paths and nine derive paths from
+tplroot. All 18 have a source in the configured roots. No Python renderer
+header or computed SLS include list item appeared in that closure. This
+resolves source locations only. Template code, macro output and custom
+grain conditions can still change which declarations execute.
+
+The 49 files have 198 two-space state declarations across the same 32
+functions in the argument table. Within the 27 direct files, 58 declarations
+of 13 distinct functions occur outside lexical Jinja if, for and macro
+blocks. This narrower group is a separate denominator for the
+[coverage ledger](integration-coverage.md#requirement-level-evidence).
+Neither denominator counts observed production executions. The earlier
+102 argument projections remain a lower bound.
+
+The single configured pillar root resolves 28 of 29 direct assignments.
+The unmatched literal target refers to an absent same-name SLS. Neither
+the flat nor init form exists, neither has a commit in the available
+pillar history, and there is no alternate configured pillar root or
+external pillar declaration in the readable inputs. No inference about
+the target's continued existence is safe. The two unreadable directories
+do not match a configured include, default fragment directory or root.
+One is referenced for key material. No elevated access, key inspection or
+rendering was used to classify them.
+
+The direct Salt package formula is reachable. Its macpackage.installed
+declaration requires the macOS branch, package installation enabled and
+a package source. The formula merges pillar into its defaults. A literal
+override before any template condition in an all-target pillar assignment
+disables installation. No other assignment sets that flag. This provider
+is inactive under those inputs. Recheck the decision if the map, target
+selection or overrides change. Neither native macOS nor Windows behavior
+was executed.
+
+The actual resource extension imports pillar_resources_tree. The installed
+Salt implementation exposes it, while the pinned source dropped it. The
+candidate restores the configurable lookup for legacy extensions without
+using pillar as global inventory. The online registration mechanism still
+calls discover on the enabled types.

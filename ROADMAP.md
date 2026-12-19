@@ -195,3 +195,22 @@ directory attributes with account requisites. All five private cases
 passed locally on each runtime. The unguarded Git preview
 baseline failure, unknown activation, privileged changes and native platform
 gaps remain open. No exceptions or migration approval are implied.
+
+### Z40 final coverage pass after PR #12
+
+[Requirement evidence](docs/integration-coverage.md#requirement-level-evidence)
+maps 13 direct unguarded and 32 wider state functions. The read-only
+review resolved 27 state assignments, 31 include edges, 18 template paths
+and 28 of 29 pillar assignments. The all-target override disables the
+macpackage branch under current inputs. One absent pillar SLS still
+requires a maintainer decision.
+
+[Hosted Debian](https://github.com/Migijin/salt_zero/actions/runs/50235575220)
+passed 84 default cases including 49 comparisons and four disposable
+cases per runtime. New scenarios cover real T@ jobs and owner refresh,
+minion reconnection, scheduled overlap and deletion, cache age, account
+creation, signed APT, watch restarts and private tmpfs mounting. The
+candidate passes the private extension wheel lifecycle. The pinned
+source lacks its pillar helper and the nested manager binding.
+Z40 remains open for review, exceptions and native release evidence.
+No POP migration is authorized.

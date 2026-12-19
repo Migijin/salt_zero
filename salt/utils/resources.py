@@ -29,6 +29,13 @@ import logging
 log = logging.getLogger(__name__)
 
 
+def pillar_resources_tree(opts):
+    """Legacy extension view of the current pillar, without caching inventory."""
+    key = opts.get("resource_pillar_key") or "resources"
+    tree = opts.get("pillar", {}).get(key)
+    return tree if isinstance(tree, dict) else {}
+
+
 def enabled_resource_types(opts):
     """
     Return the list of resource types this minion is configured to load.

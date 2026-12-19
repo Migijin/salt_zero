@@ -934,6 +934,7 @@ class MinionBase:
                 utils=self.utils,
                 context=context,
                 loaded_base_name=rtype_base,
+                minion_mods=self.functions,
             )
         self.resource_loaders = _new_resource_loaders
 
