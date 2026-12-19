@@ -84,6 +84,14 @@ Deliver docs/integration-coverage.md, sanitized fixtures/tests, reproducible com
 
 ## Native POP migration sequence
 
+Z07 evaluation ready for review at the PR #13 baseline. The [loader comparison
+and inventory](docs/pop-evaluation.md) classifies all 83 imported source paths
+and 17 distinct declared dependencies. [Eleven Debian pytest probes](tests/integration/test_pop_evaluation.py)
+passed locally, reproducing stale reloads, publication before successful init,
+missed signature mismatches, loop replacement and shared resource identity.
+Keep Salt authoritative. Z00, Z34 and Z40 remain open. Decide the missing
+pillar assignment separately from coverage exceptions before Z38.
+
 The imported POP implementation is a starting point, not a framework to retain wholesale. See the native POP backend section of AGENTS.md for canonical singular namespaces and async hub-first functions.
 
 1. Z07: compare the actual Salt loader and pns implementation. Map discovery, precedence, virtual names, aliases, raw loading, reload, resource overlays, scoped contexts, legacy sync/template callers and failure behavior. Build executable differential probes before deleting code.
