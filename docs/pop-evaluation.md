@@ -281,16 +281,13 @@ ordinary files. git diff 93b675de54 db55a9b3fc -- ext/pop is empty.
 All 281 entries are regular blobs. The pluggable-namespace metadata names
 Tyler Levy Conde and has an Apache classifier. The template repeats a
 classifier. There is no dedicated license or notice in the subtree.
-Apache-2.0 is intended. Compare the original source tree and revision,
-confirm rights-holder permission, third-party provenance and required
-notices before modification or redistribution. The gitlink alone cannot
-establish source equivalence or licensing.
+The maintainer subsequently confirmed plain Apache-2.0 for original work.
+Follow the [third-party boundary](pre-migration-gates.md#licensing-decision-and-third-party-boundary)
+for the adapted verifier, renderers and material outside the verified source.
 
-**Z40 missing assignment.** The [sanitized review](capabilities.md#final-z40-source-review-after-pr-12)
-resolves 28 of 29 pillar assignments. One literal SLS lacks both file and
-directory-init forms. Obtain an owner decision to restore the intended
-input or explicitly retire the assignment, then repeat resolution and
-isolated compilation. This decision is independent of test exceptions.
+**Z40 missing assignment.** The [targeted review](pre-migration-gates.md#dedicated-pillar-rule-and-active-resource)
+distinguishes the obsolete mapping from the active OpenWrt resource. Retain
+the latter. No production rule was edited.
 
 **Z40 exceptions.** In the wider 32-function set, 21 have real operations,
 eight controlled dependencies, one inactive override and two deferred

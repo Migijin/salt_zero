@@ -1,15 +1,18 @@
 # Pre-migration review after PR #14
 
-Baseline `ad108df1eb`. **Z38 remains blocked.** Review each decision independently.
-Merging this evidence does not grant rights, approve exceptions or authorize migration.
+Measurements use `ad108df1eb`. This follow-up to [PR #15](https://github.com/Migijin/salt_zero/pull/15)
+records the maintainer's licensing decision and the targeted OpenWrt review.
+**Z38 has no authorization to start.** No production action is part of acceptance.
 
-| Decision | Recommendation | Required maintainer action |
-|---|---|---|
-| Z00 rights | Hold | Supply original history and confirm authority for an unrestricted Apache-2.0 grant on the exact import. Resolve third-party notices before redistribution. |
-| Z34 scope | Accept the measured keep list below as the migration baseline | Approve retained core and temporary providers, or identify exclusions. Final closure depends on Z40. |
-| Z40 assignment | Hold | Confirm whether the literal target still needs dedicated pillar data. Restore intended input or retire the assignment separately under production change control. |
-| Z40 behavior | Hold | Decide each row M1–M4 below. Supply evidence or explicitly approve a bounded exception with an owner and follow-up. |
-| Z40 release scope | Defer R1–R3 only with approval | Confirm these can wait for release testing. No release or whole-lab certification is implied. |
+| Decision | Disposition |
+|---|---|
+| Z00 | Plain Apache-2.0 confirmed for Salt Zero and the maintainer's original POP contributions. Preserve third-party terms. Apply the source boundary below. |
+| Z34 | Ready for acceptance of the measured keep list, contingent on Z40. |
+| Z40 | Accept or amend M1–M4 and R1–R3 below. The dedicated rule is obsolete. Keep the active router and its managing inventory. |
+
+The two outstanding maintainer decisions are the Z34 keep list and Z40
+exceptions. Record explicit acceptance against a revision. A documentation
+merge does not by itself accept either gate.
 
 ## Z00 · Evidence and limits
 
@@ -20,23 +23,12 @@ The import and current ext/pop trees both have ID
 `07a05dd9d6480de8027728d569436c00a3cf7008` including paths, modes and
 contents of all 281 files. This proves continuity since import.
 
-**Original commit verification is incomplete.** The fork lacks the commit
-object and a submodule URL. Local repository and public commit searches did
-not recover it. With an authenticated original clone, run these read-only
-checks, review merge and co-author history, and compare any differing paths
-including omitted license files and executable bits.
-
-```sh
-rev=23cc8b2ddaaecabe4cb9ddfa882e8df010957f84
-git -C "$ORIGINAL" rev-parse "$rev^{tree}"
-git rev-parse 93b675de54:ext/pop
-git -C "$ORIGINAL" shortlog -sne "$rev"
-git -C "$ORIGINAL" log --format=fuller "$rev" -- LICENSE LICENSE.txt NOTICE pyproject.toml
-git -C "$ORIGINAL" ls-tree -r "$rev" | diff -u - <(git ls-tree -r 93b675de54:ext/pop)
-```
-
-The last command uses Bash. Keep author addresses local. Authorship metadata
-alone cannot identify all contributors, employers or rights holders.
+**Provenance limit.** No original commit object or submodule URL was
+available. The gitlink establishes the intended revision. The checks below
+verify the available source independently. Do not claim an exact match to
+the unavailable Git history or assume a single author. Reopen that comparison
+only if the original tree becomes available or a specific disputed file
+requires it.
 
 ### Independent archive checks
 
@@ -77,23 +69,41 @@ Count equal bytes at matching paths, irrespective of archive mode.
 | pop-27.1.0-py3-none-any.whl | 6ea71286823115ee7407803721d7a1cd07d11773ce99fa2c8d895f04c39fd311 |
 | rend-7.0.2-py3-none-any.whl | b8cd7b222285e83de01ce2865a34d664e4ca38ee5a6567c1daf84cda021cc52f |
 
-### Notice checklist before integration
+### Licensing decision and third-party boundary
 
-1. Record a dated grant from authorized rights holders covering the exact
-   tree for their contributions under **plain Apache-2.0**, with no added
-   exclusions. Verify third-party grants separately. Resolve unsupported
-   contributions before use. Preserve the historical license evidence.
-2. Under [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0#redistribution),
-   ship the license, retain pertinent copyright, patent, trademark and
-   attribution notices, mark modified files prominently and reproduce
-   relevant upstream NOTICE attributions when supplied. Credit the verified
-   upstream sources with versions and changed paths. Keep NOTICE informational.
-3. Preserve Salt's [LICENSE](../LICENSE), [NOTICE](../NOTICE) and
-   [AUTHORS](../AUTHORS). The wheel contains all three. Preserve the PAM
-   MIT terms, Python-derived helper provenance and Windows public-domain
-   notice. Review the PSF terms for ipaddress and ssl_match_hostname
-   separately. No replacement license, notice edits or redistribution
-   clearance are part of this review. The runtime wheel excludes ext/pop.
+On 2026-12-19 the maintainer specified **plain Apache-2.0** for Salt Zero and
+their original POP contributions, without the previous exclusions. This
+decision covers the maintainer's work in the imported tree identified above.
+The historical wheel documents earlier terms. It is neither the source to
+vendor nor a license template. Keep the existing project SPDX identifier.
+This decision does not relicense anyone else's contribution.
+
+| Material | Treatment for subsequent work |
+|---|---|
+| Original Salt Zero and maintainer-authored POP | Use plain Apache-2.0. Preserve existing Salt notices and historical authorship. |
+| pns/verify.py | Treat as derived from pop/verify.py, pop 27.1.0, Apache-2.0. Preserve attribution and identify the adapted signature checks. |
+| _rend/rend/{init,jinja,yaml_file}.py and _rend/output/nested.py | Treat as derived from rend 7.0.2, Apache-2.0. Retain attribution while present. Exclude these renderers from the proposed loader. |
+| Unidentified or conflicting material | Exclude from the native implementation and distributions unless the applicable grant is established. If necessary, implement only the required behavior independently from the contract. Never infer rights from a classifier or a passing probe. |
+
+No incompatible term was identified in the proposed loader subset beyond
+the earlier restriction addressed for the maintainer's own work. The archive
+comparisons do not establish rights in omitted test or tooling files. Leave
+those outside the new backend. The current wheel excludes ext/pop.
+
+For Apache-derived files, [section 4](https://www.apache.org/licenses/LICENSE-2.0#redistribution)
+requires supplying the license, retaining pertinent notices, marking changed
+files prominently and reproducing applicable upstream NOTICE attributions
+when supplied. Both compared wheels include Apache text without a separate
+NOTICE. Retain the source credits above and mark changes when integrating
+adapted code. Keep NOTICE informational. Verify the distribution contents
+at packaging time.
+
+Preserve Salt's [LICENSE](../LICENSE), [NOTICE](../NOTICE) and
+[AUTHORS](../AUTHORS), including the PAM MIT terms. Preserve the Google
+copyright in ipaddress, Python provenance in ssl_match_hostname and the
+Windows public-domain notice. Include applicable [Python license terms](https://docs.python.org/3/license.html)
+and change summaries for bundled Python-derived helpers in release packaging.
+No historical file, notice or imported implementation was rewritten here.
 
 ## Z34 · Final measured baseline
 
@@ -156,28 +166,66 @@ were repeated for this review. The [coverage ledger](integration-coverage.md#req
 counts 21 real, eight controlled, one inactive and two deferred functions
 among 32. This does not certify all 102 argument combinations.
 
-**Assignment finding.** One of 29 direct pillar assignments still has no
-flat or directory-init source. Its literal target and SLS name coincide.
-History shows removal of an exact state selector before the pillar rule was
-added. Three other directly assigned pillar files reference the identity,
-including resource inventory. A wildcard state selector remains. These
-facts establish a broken mapping, not retirement or current activity.
-Keep it unresolved until the owner confirms intended data and targeting.
-After an authorized correction, repeat source resolution and isolated
-compilation. No production changes, rendering, key inspection or jobs.
+### Dedicated pillar rule and active resource
 
-| ID | Decision before migration |
-|---|---|
-| M1 | Resolve the assignment above. Verify private generated branches, grain values, argument projections and checkout activation, or list exactly which cases may wait. Keep the disabled macpackage override inactive pending review. |
-| M2 | Approve candidate-specific managing-minion dispatch and legacy resource pillar lookup against the documented R3 and L5 reference failures. Require evidence or a scoped exception for identical typed IDs with different owners. |
-| M3 | Decide whether real cache expiry and refresh races, in-flight cancellation and concurrent shutdown need more evidence before loader work. The fixed cold-directory race is separate. |
-| M4 | Confirm controlled service, PAM and external provider substitutes are sufficient for migration. Confirm guarded Git preview is the required case or cover unguarded first checkout. |
+**Recommend retiring only the unmatched dedicated pillar mapping.** The
+maintainer confirmed the router remains active. Keep the managing minion,
+OpenWrt resource inventory, SSH configuration, resource targeting and
+grain-selected package state. This finding authorizes no production edit.
 
-| ID | Proposed release verification if deferral is accepted |
+* In the local state history the exact selector was added and removed on
+  August 13. The dedicated pillar mapping arrived on August 25 alongside
+  proxy configuration changes. The resource inventory was introduced and
+  reshaped the same day. Later host record changes did not supply the SLS.
+  Neither flat nor directory-init form exists in the available pillar history.
+  The current mapping cannot contribute data. It is one of 29 direct
+  assignments, so the unchanged production count remains 28 resolved.
+* Three other pillar files assigned to the managing target hold resource,
+  proxy and SSH records. The installed OpenWrt extension's init and discover
+  read the manager's `resources.openwrt.hosts` via
+  [pillar_resources_tree](../salt/utils/resources.py). The extension looks
+  up the resource by ID within that mapping. The separate SSH roster consumes
+  the manager's SSH data. These references do not require a same-name SLS.
+* The extension defaults the OS grain to OpenWrt. The direct grain match
+  selects `pkg.uptodate` without pillar reads, generated calls or includes.
+  The virtual pkg provider calls openwrt.run to check for remote APK before
+  offering list_upgrades and upgrade. Even provider selection can contact
+  the router, so inspection stopped at source. This confirms
+  an external resource use case without implying native OpenWrt support or
+  an observed package mutation.
+* Both installed resource state entry points pass the manager's initial
+  pillar and a manager-authenticated file client while selecting the resource
+  ID. [State initialization](../salt/state.py) reuses a nonempty initial
+  pillar without an override. Empty input or an explicit nonempty override
+  can request fresh compilation by ID. If that path matches the dangling
+  assignment, [pillar rendering](../salt/pillar.py) can report a missing
+  SLS. This is an error risk, not evidence of a data dependency.
+
+No consumer of dedicated data was found in these paths. Operational cleanup
+is a separate change. Do not remove the resource, create an empty substitute
+or retire any other record as a side effect. Evidence is read-only history
+and static consumer inspection. No templates, jobs or router operations ran.
+
+### Proposed bounded migration exceptions
+
+The maintainer owns acceptance. Each exception expires at the stated
+boundary. Earlier discovery of affected active behavior reopens the case.
+Keep the existing assertions, reference differences and isolation requirements.
+
+| ID | Scope allowed during migration | Required before going further |
+|---|---|---|
+| M1 | Exclude the obsolete mapping from required input. Use reviewed sanitized branches for the 102 observed argument projections. Keep disabled macpackage and unproven checkout branches inactive. | Before changing affected render or pillar behavior, replay newly active branches. Before changing the OpenWrt adapter or its loader path, verify manager inventory, resource identity, pillar fallback and package dispatch with simulated SSH and APK. |
+| M2 | Preserve the candidate managing-minion access and legacy pillar lookup where pinned R3 and L5 lack them. Limit current evidence to distinct owners and tested IDs. | Before changing owner resolution, verify identical typed IDs under different owners. Cross-owner leakage or authorization bypass always blocks migration. |
+| M3 | Accept existing cold-directory, targeted refresh and reconnect coverage for evaluation and backend minimization. | Before replacing refresh, scheduling or job lifecycle paths, verify cache expiry, in-flight cancellation and concurrent shutdown on those paths. |
+| M4 | Accept controlled service, PAM and external dependencies and the observed guarded Git preview. | Require faithful offline effects before changing adapters. Reopen unguarded initial checkout if activated. Keep authentication, dry-run and idempotence assertions mandatory. |
+
+### Proposed release-certification deferrals
+
+| ID | Evidence required before release |
 |---|---|
 | R1 | Native Ubuntu, Raspberry Pi OS, macOS/Homebrew and Windows/Chocolatey/WinRepo behavior. |
 | R2 | Real PAM credentials, signing-key rotation, non-loopback inventory, network partition recovery, live API failures, service manager behavior and boot-time mount persistence. |
 | R3 | Recovery after interrupted or partial changes, leak-free shutdown under load, whole-lab equivalence, coexistence, key migration and rollback. |
 
-Record decisions with approver, scope, revision, rationale and follow-up.
-Until accepted, every unverified active requirement remains open.
+Approval permits only the stated deferrals. Release certification and any
+production verification require separate authorization.

@@ -76,14 +76,16 @@ Reduction work is shown first in dependency-aware execution order. Subsequent wo
 - Operations: event/audit interfaces, provisioning, inventory, migration and rollback verified.
 - First release: Z26 passes; maintainer authorizes production use. Dashboard, autonomous maintenance and language experiments do not block the first release unless the maintainer changes scope.
 
-## Pre-migration acceptance after PR #14
+## Pre-migration acceptance after PR #15
 
-[Gate evidence and decisions](docs/pre-migration-gates.md) are ready for review.
-Z00 still needs the original POP history and a confirmed plain Apache-2.0
-grant. Z34 measured 236,707 runtime Python lines and 8,105,684 uncompressed
-wheel payload bytes. The keep list awaits approval. Z40 still needs an owner
-decision on one pillar rule and explicit coverage decisions. No exception
-or migration is authorized by this review.
+[Gate record](docs/pre-migration-gates.md). Z00 records the maintainer's
+plain Apache-2.0 decision for original work. Preserve third-party terms,
+attribute POP and rend derivatives and exclude unidentified material from
+reuse. The unavailable original Git object limits historical verification.
+Z34 awaits acceptance of the 236,707-line runtime keep list. Z40 awaits
+acceptance of bounded exceptions M1–M4 and release deferrals R1–R3.
+The active OpenWrt resource stays in scope. Its dangling dedicated pillar
+assignment is obsolete. No production edit or Z38 start is authorized.
 
 ## Pre-migration integration gate (Z40)
 
@@ -98,8 +100,7 @@ and inventory](docs/pop-evaluation.md) classifies all 83 imported source paths
 and 17 distinct declared dependencies. [Eleven Debian pytest probes](tests/integration/test_pop_evaluation.py)
 passed locally, reproducing stale reloads, publication before successful init,
 missed signature mismatches, loop replacement and shared resource identity.
-Keep Salt authoritative. Z00, Z34 and Z40 remain open. Decide the missing
-pillar assignment separately from coverage exceptions before Z38.
+Keep Salt authoritative pending explicit acceptance of the gates above.
 
 The imported POP implementation is a starting point, not a framework to retain wholesale. See the native POP backend section of AGENTS.md for canonical singular namespaces and async hub-first functions.
 
@@ -136,7 +137,7 @@ AI agents should observe and alert first. Every mutation must be authorized, det
 See [the reduction report](docs/reduction-report.md) and
 [capability manifest](docs/capabilities.md). These items remain open.
 
-- Z00 verified 281 ordinary POP files and the former gitlink revision. Rights and notices still need confirmation.
+- Z00 verified 281 ordinary POP files and the former gitlink revision. See the subsequent Z00 decision above.
 - Z01 recorded the reference and static inventory in 0a02131e34. Dynamic extension coverage remains incomplete.
 - Z04 replaced the upstream matrix in fea1af3fac. The reference source and reduced wheel passed the representative Debian harness. Hosted CI was subsequently verified in Phase 1B. Locked tooling remains open.
 - Z15 pruned providers in 2b5548316d and separated bundled compatibility paths in 628a09b453. Independent packages and full formula replay are pending.
@@ -219,8 +220,8 @@ gaps remain open. No exceptions or migration approval are implied.
 maps 13 direct unguarded and 32 wider state functions. The read-only
 review resolved 27 state assignments, 31 include edges, 18 template paths
 and 28 of 29 pillar assignments. The all-target override disables the
-macpackage branch under current inputs. One absent pillar SLS still
-requires a maintainer decision.
+macpackage branch under current inputs. The subsequent targeted review identified
+the absent SLS as an obsolete mapping for an active resource.
 
 [Hosted Debian](https://github.com/Migijin/salt_zero/actions/runs/50235575220)
 passed 84 default cases including 49 comparisons and four disposable

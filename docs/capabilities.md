@@ -77,7 +77,7 @@ database integrations, proxy examples and upstream publishing and test machinery
 
 Verify generated Jinja dispatch, legacy aliases, Python-rendered SLS, conditional
 checkout includes and module.run targets against sanitized fixtures. Confirm
-sources for hassio, hermes, openwrt.run, alternatives states, Open vSwitch and
+sources for hassio, hermes, alternatives states, Open vSwitch and
 pdbedit before certification. Stock availability varies even at the reference
 revision. Three checkout Python files outside the usual provider directories have
 Python 2 print syntax. One computed template subscript needs runtime evidence.
@@ -286,8 +286,8 @@ The single configured pillar root resolves 28 of 29 direct assignments.
 The unmatched literal target refers to an absent same-name SLS. Neither
 the flat nor init form exists, neither has a commit in the available
 pillar history, and there is no alternate configured pillar root or
-external pillar declaration in the readable inputs. No inference about
-the target's continued existence is safe. The two unreadable directories
+external pillar declaration in the readable inputs. A subsequent owner confirmation and
+consumer review distinguish the active resource from the obsolete rule. The two unreadable directories
 do not match a configured include, default fragment directory or root.
 One is referenced for key material. No elevated access, key inspection or
 rendering was used to classify them.
@@ -306,3 +306,16 @@ Salt implementation exposes it, while the pinned source dropped it. The
 candidate restores the configurable lookup for legacy extensions without
 using pillar as global inventory. The online registration mechanism still
 calls discover on the enabled types.
+
+## OpenWrt resource follow-up after PR #15
+
+The [dedicated mapping review](pre-migration-gates.md#dedicated-pillar-rule-and-active-resource)
+confirmed an active external router. The installed extension reads the
+managing target's host inventory, supplies resource identity and OS grains,
+and offers a resource-specific pkg provider. The direct OS grain rule
+uses pkg.uptodate, which calls pkg.list_upgrades and conditionally pkg.upgrade.
+The provider's virtual check calls openwrt.run to locate APK remotely.
+That execution function is a required indirect dependency. Preserve these
+calls and manager-scoped pillar access. Remote APK availability and optional
+checkout command activation were not tested. Never load this provider against
+a live target for discovery.
